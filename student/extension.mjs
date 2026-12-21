@@ -1562,6 +1562,267 @@ function renderStatusView(input) {
   return root;
 }
 
+function classifyAiErrorGuide(code) {
+  const normalized = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  if (normalized.includes('PROVISION') || normalized.includes('PENDING') || normalized.includes('UNVERIFIED') || normalized.includes('UNKNOWN')) {
+    return {
+      category: '권한 준비 중·확인 불가',
+      guidance: '학생 잘못이 아닙니다. 담당자에게 계정 연결과 수업용 AI 앱 권한 발급·반영 상태를 확인하세요.',
+    };
+  }
+  if (normalized.includes('AUTH') || normalized.includes('UNAUTHENTICATED') || normalized.includes('TOKEN') || normalized.includes('LOGIN')) {
+    return {
+      category: '인증 실패',
+      guidance: '계정 연결을 다시 확인한 뒤 담당자에게 인증 상태를 확인하세요.',
+    };
+  }
+  if (normalized.includes('FORBIDDEN') || normalized.includes('DENIED') || normalized.includes('PERMISSION') || normalized.includes('SCOPE') || normalized.includes('ACCESS')) {
+    return {
+      category: '접근 제한',
+      guidance: '현재 계정의 앱 권한 범위를 확인하고 담당자에게 문의하세요.',
+    };
+  }
+  if (normalized.includes('QUOTA') || normalized.includes('LIMIT') || normalized.includes('BUDGET') || normalized.includes('USAGE')) {
+    return {
+      category: '사용량·한도 초과',
+      guidance: '반 사용량 또는 이용 한도에 도달했습니다. 담당자에게 확인하세요.',
+    };
+  }
+  if (normalized.includes('WINDOW') || normalized.includes('HOURS') || normalized.includes('SCHEDULE') || normalized.includes('TIME_WINDOW')) {
+    return {
+      category: '이용 시간 외',
+      guidance: '허용된 이용 시간인지 확인한 뒤 다시 시도하세요.',
+    };
+  }
+  if (normalized.includes('CANCEL') || normalized.includes('ABORT')) {
+    return {
+      category: '취소됨',
+      guidance: '점검이 취소되었습니다. 이전 결과는 현재 결과가 아니며, 필요하면 직접 다시 점검하세요.',
+    };
+  }
+  if (normalized.includes('MODEL') || normalized.includes('NOT_FOUND')) {
+    return {
+      category: '사용 가능한 모델 없음',
+      guidance: '담당자에게 수업용 AI 모델 허용 설정을 확인하세요.',
+    };
+  }
+  if (normalized.includes('RATE') || normalized.includes('429') || normalized.includes('TIMEOUT') || normalized.includes('NETWORK') || normalized.includes('FETCH')) {
+    return {
+      category: '요청 제한·시간 초과·네트워크',
+      guidance: '잠시 뒤 다시 점검 버튼을 직접 눌러 확인하세요.',
+    };
+  }
+  return {
+    category: '점검 오류·확인 불가',
+    guidance: '연결 상태를 확인한 뒤 담당자에게 문의하거나 잠시 후 직접 다시 점검하세요.',
+  };
+}
+
+function sanitizeSafeErrorText(raw, fallback) {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  const trimmed = raw.trim();
+  if (/bearer\s+[a-z0-9._-]+|sk-[a-z0-9_-]+|api[_-]?key|secret|password/i.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed.slice(0, 240);
+}
+
+function renderAiConnectionView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const rawStatus = safeInput.status;
+  const status = rawStatus === 'idle' || rawStatus === 'loading' || rawStatus === 'ok' || rawStatus === 'error'
+    ? rawStatus
+    : 'idle';
+  const rawMode = typeof safeInput.mode === 'string' && safeInput.mode.trim() ? safeInput.mode.trim() : null;
+  const modeKey = rawMode || 'unknown';
+  const checkedAt = typeof safeInput.checkedAt === 'string' && safeInput.checkedAt.trim()
+    ? safeInput.checkedAt.trim()
+    : (typeof safeInput.data?.meta?.checkedAt === 'string' && safeInput.data.meta.checkedAt.trim()
+      ? safeInput.data.meta.checkedAt.trim()
+      : '확인 불가');
+
+  const root = createEl('section', 'student-ai-connection-view');
+  root.setAttribute('data-student-component', 'aiConnection');
+  root.setAttribute('data-status', status);
+  root.setAttribute('data-mode', modeKey);
+  root.setAttribute('aria-label', 'AI 연결 점검 상태');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '8px';
+
+  const head = createEl('div', 'student-ai-head');
+  head.style.display = 'flex';
+  head.style.justifyContent = 'space-between';
+  head.style.alignItems = 'center';
+  head.style.gap = '8px';
+  head.style.flexWrap = 'wrap';
+  head.appendChild(createEl('h4', 'student-ai-title', 'AI 연결 점검 상태'));
+  head.appendChild(createEventsModeBadge(rawMode));
+  root.appendChild(head);
+
+  const manualNote = createEl(
+    'p',
+    'student-ai-manual-note',
+    '자동으로 다시 점검하지 않습니다. 재점검은 화면의 점검 버튼을 직접 누르세요.',
+  );
+  manualNote.style.margin = '0';
+  manualNote.style.fontSize = '0.85em';
+  manualNote.style.color = '#475467';
+  root.appendChild(manualNote);
+
+  if (status === 'idle') {
+    root.setAttribute('data-ai-state', 'idle');
+    const p = createEl('p', 'student-ai-idle', 'AI 연결 점검 전입니다. 이전 점검 결과는 표시하지 않습니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (status === 'loading') {
+    root.setAttribute('data-ai-state', 'loading');
+    const p = createEl('p', 'student-ai-loading', 'AI 연결 점검 중입니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    p.style.fontWeight = '600';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (status === 'error') {
+    root.setAttribute('data-ai-state', 'error');
+    const code = sanitizeSafeErrorText(safeInput.error?.code, 'UNVERIFIED');
+    const message = sanitizeSafeErrorText(safeInput.error?.message, '오류 세부 정보를 확인할 수 없습니다.');
+    const guide = classifyAiErrorGuide(code);
+
+    const box = createEl('div', 'student-ai-error');
+    box.setAttribute('role', 'alert');
+    box.style.padding = '10px';
+    box.style.borderRadius = '6px';
+    box.style.border = '1px solid #d92d20';
+    box.style.backgroundColor = '#fef3f2';
+    box.style.color = '#912018';
+    box.style.display = 'grid';
+    box.style.gap = '4px';
+
+    box.appendChild(createEl('strong', 'student-ai-error-category', `구분: ${guide.category}`));
+    box.appendChild(createEl('p', 'student-ai-error-code', `오류 코드: ${code}`));
+    box.appendChild(createEl('p', 'student-ai-error-message', `안내: ${message}`));
+    box.appendChild(createEl('p', 'student-ai-error-guidance', guide.guidance));
+    root.appendChild(box);
+    return root;
+  }
+
+  const data = safeInput.data && typeof safeInput.data === 'object' ? safeInput.data : {};
+  const auth = data.audienceAuthorization === 'verified' ? 'verified' : 'test';
+  const authLabel = auth === 'verified'
+    ? '앱 권한 확인 후 점검(verified)'
+    : '시험 연결 점검(test)';
+  const modelCount = Number.isInteger(data.modelCount) && data.modelCount >= 0
+    ? String(data.modelCount)
+    : '확인 불가';
+  const transportText = data.transportChecked === true ? '확인됨(true)' : '확인 불가';
+
+  root.setAttribute('data-ai-state', 'ok');
+  root.setAttribute('data-audience-auth', auth);
+
+  const box = createEl('div', 'student-ai-ok');
+  box.setAttribute('role', 'status');
+  box.style.padding = '10px';
+  box.style.borderRadius = '6px';
+  box.style.border = '1px solid #10b981';
+  box.style.backgroundColor = '#ecfdf5';
+  box.style.color = '#065f46';
+  box.style.display = 'grid';
+  box.style.gap = '4px';
+
+  box.appendChild(createEl('strong', 'student-ai-auth-label', authLabel));
+  box.appendChild(createEl(
+    'p',
+    'student-ai-explanation-boundary',
+    '연결만 점검했습니다. 사건 설명은 아직 실행하지 않았습니다. 보안 기록에서 별도로 요청하고 확인하세요.',
+  ));
+  root.appendChild(box);
+
+  const dl = createEl('dl', 'student-ai-dl');
+  dl.style.margin = '0';
+  dl.style.display = 'grid';
+  dl.style.gridTemplateColumns = 'auto 1fr';
+  dl.style.gap = '6px 12px';
+  createDecisionRow(dl, '전송 점검', transportText);
+  createDecisionRow(dl, '권한 구분', authLabel);
+  createDecisionRow(dl, '모델 수', modelCount);
+  createDecisionRow(dl, '점검 시각', checkedAt);
+  root.appendChild(dl);
+
+  return root;
+}
+
+function renderExplanationView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const eventObj = safeInput.event && typeof safeInput.event === 'object' ? safeInput.event : null;
+  const eventId = typeof eventObj?.id === 'string' && eventObj.id.trim() ? eventObj.id.trim() : null;
+  const res = safeInput.explanation && typeof safeInput.explanation === 'object'
+    ? safeInput.explanation
+    : { status: 'idle' };
+  const status = normalizeStatus(res.status);
+  const checkedAt = typeof safeInput.checkedAt === 'string' && safeInput.checkedAt.trim()
+    ? safeInput.checkedAt.trim()
+    : (typeof res.meta?.checkedAt === 'string' && res.meta.checkedAt.trim() ? res.meta.checkedAt.trim() : '확인 불가');
+
+  const root = createEl('section', 'student-explanation-view');
+  root.setAttribute('data-student-component', 'explanation');
+  root.setAttribute('data-status', status);
+  root.setAttribute('aria-label', 'AI 사건 설명 기초 표시');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '6px';
+
+  if (status === 'idle') {
+    root.appendChild(createEl('p', 'student-explanation-idle', '선택한 기록의 AI 설명을 요청하기 전입니다.'));
+    return root;
+  }
+
+  if (status === 'loading') {
+    root.appendChild(createEl('p', 'student-explanation-loading', 'AI 설명을 불러오는 중입니다.'));
+    return root;
+  }
+
+  if (status === 'error') {
+    const code = sanitizeSafeErrorText(res.error?.code, 'UNVERIFIED');
+    const message = sanitizeSafeErrorText(res.error?.message, '오류 세부 정보를 확인할 수 없습니다.');
+    const box = createEl('div', 'student-explanation-error');
+    box.setAttribute('role', 'alert');
+    box.style.padding = '10px';
+    box.style.border = '1px solid #d92d20';
+    box.style.borderRadius = '6px';
+    box.style.backgroundColor = '#fef3f2';
+    box.style.color = '#912018';
+    box.appendChild(createEl('p', 'student-explanation-error-msg', `AI 설명 실패 [${code}]: ${message}`));
+    box.appendChild(createEl('p', 'student-explanation-keep-note', '기록은 그대로 유지됩니다.'));
+    root.appendChild(box);
+    return root;
+  }
+
+  if (status === 'ok' && res.data && typeof res.data === 'object') {
+    if (eventId) root.setAttribute('data-student-explanation-event', eventId);
+    const summary = typeof res.data.summary === 'string' && res.data.summary.trim()
+      ? res.data.summary.trim()
+      : '요약 정보 없음';
+    root.appendChild(createEl('strong', 'student-explanation-event-id', `사건 ID: ${eventId || '확인 불가'}`));
+    root.appendChild(createEl('p', 'student-explanation-summary', summary));
+    root.appendChild(createEl('p', 'student-explanation-checked-at', `확인 시각: ${checkedAt}`));
+    return root;
+  }
+
+  root.appendChild(createEl('p', 'student-explanation-unknown', '확인 불가: AI 설명 형식을 확인할 수 없습니다. 기록은 그대로 유지됩니다.'));
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) {
@@ -1581,8 +1842,8 @@ export function createStudentView() {
     renderEvents(input) { return renderEventsView(input); },
     renderStatus(input) { return renderStatusView(input); },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
-    renderAiConnection() { return '학생 구현 대기: 모델 응답 점검과 실제 사건 설명을 구분하고 AI 오류·취소·수동 복구를 안내하세요.'; },
-    renderExplanation() { return '학생 구현 대기: 선택한 사건의 근거·규칙·현재 상태와 AI 설명을 연결하세요. 제안은 자동 실행하지 않습니다.'; },
+    renderAiConnection(input) { return renderAiConnectionView(input); },
+    renderExplanation(input) { return renderExplanationView(input); },
     renderAction() { return '학생 구현 대기: 현재 사건·조치·실제 대상·사람 확인·ACK와 원천 효과·unknown을 구분하세요.'; },
   };
 }
