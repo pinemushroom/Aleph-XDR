@@ -1094,6 +1094,43 @@ function renderEventsView(input) {
     detailWrap.appendChild(rulesHeading);
     detailWrap.appendChild(renderEventTextEntries(selected.rules, '표시할 규칙이 없습니다.', 'student-events-rules-list'));
 
+    const unsupportedActions = Array.isArray(selected.supportedActions)
+      ? selected.supportedActions.filter((act) => typeof act === 'string' && act.trim())
+      : [];
+    if (unsupportedActions.length > 0) {
+      const actHeading = createEl('h6', 'student-events-sub-title', '미지원 조치 안내');
+      actHeading.style.margin = '4px 0 0 0';
+      detailWrap.appendChild(actHeading);
+
+      const actNote = createEl(
+        'p',
+        'student-events-unsupported-note',
+        '조치 실행 연결은 준비 중입니다. 아래 버튼은 비활성 상태이며 어떤 요청도 보내지 않습니다.',
+      );
+      actNote.style.margin = '0';
+      actNote.style.fontSize = '0.88em';
+      detailWrap.appendChild(actNote);
+
+      const actBar = createEl('div', 'student-events-unsupported-actions');
+      actBar.style.display = 'flex';
+      actBar.style.flexWrap = 'wrap';
+      actBar.style.gap = '6px';
+      for (const act of unsupportedActions) {
+        const cleanAct = act.trim();
+        const btn = createEl('button', 'student-events-unsupported-btn', `${cleanAct} 미지원`);
+        btn.type = 'button';
+        btn.disabled = true;
+        btn.setAttribute('disabled', '');
+        btn.setAttribute('aria-label', `${cleanAct} 미지원`);
+        btn.style.padding = '4px 10px';
+        btn.style.borderRadius = '6px';
+        btn.style.border = '1px solid #98a2b3';
+        btn.style.cursor = 'not-allowed';
+        actBar.appendChild(btn);
+      }
+      detailWrap.appendChild(actBar);
+    }
+
     syncButtonPressed();
   }
 
@@ -1223,6 +1260,308 @@ function renderEventsView(input) {
   return root;
 }
 
+function formatStatusErrorMessage(error) {
+  const code = typeof error?.code === 'string' && error.code.trim() ? error.code.trim() : '';
+  const rawMsg = typeof error?.message === 'string' && error.message.trim() ? error.message.trim() : '';
+  const isTimeout = code === 'TIMEOUT' || /timeout|시간\s*초과/i.test(rawMsg);
+  const base = rawMsg || '오류 세부 정보를 확인할 수 없습니다.';
+  const msg = isTimeout && !/시간\s*초과/.test(base) ? `시간 초과: ${base}` : base;
+  return code ? `[${code}] ${msg}` : msg;
+}
+
+function extractSafeDiagnostics(data) {
+  const d = data && typeof data === 'object' ? data : {};
+  const engine = d.engine && typeof d.engine === 'object' ? d.engine : {};
+  return {
+    requestId: typeof d.requestId === 'string' && d.requestId.trim() ? d.requestId.trim() : '확인 불가',
+    component: typeof d.component === 'string' && d.component.trim() ? d.component.trim() : '확인 불가',
+    version: typeof d.version === 'string' && d.version.trim() ? d.version.trim() : '확인 불가',
+    checkedAt: typeof d.checkedAt === 'string' && d.checkedAt.trim() ? d.checkedAt.trim() : '확인 불가',
+    engine: {
+      mode: typeof engine.mode === 'string' && engine.mode.trim() ? engine.mode.trim() : '확인 불가',
+      code: typeof engine.code === 'string' && engine.code.trim() ? engine.code.trim() : '확인 불가',
+    },
+  };
+}
+
+function createStatusSectionCard(titleText, testKey) {
+  const section = createEl('section', `student-status-card student-status-${testKey}`);
+  section.setAttribute('data-status-section', testKey);
+  section.style.padding = '10px';
+  section.style.border = '1px solid #d0d5dd';
+  section.style.borderRadius = '6px';
+  section.style.display = 'grid';
+  section.style.gap = '6px';
+
+  const h = createEl('h5', 'student-status-section-title', titleText);
+  h.style.margin = '0';
+  section.appendChild(h);
+  return section;
+}
+
+function appendStatusErrorBox(section, resourceLabel, error) {
+  const box = createEl('div', 'student-status-error');
+  box.setAttribute('role', 'alert');
+  box.style.padding = '8px 10px';
+  box.style.border = '1px solid #d92d20';
+  box.style.borderRadius = '6px';
+  box.style.backgroundColor = '#fef3f2';
+  box.style.color = '#912018';
+  box.style.display = 'grid';
+  box.style.gap = '4px';
+
+  const msg = createEl(
+    'p',
+    'student-status-error-message',
+    `${resourceLabel}을(를) 불러오지 못했습니다: ${formatStatusErrorMessage(error)}`,
+  );
+  msg.style.margin = '0';
+  msg.style.fontWeight = '700';
+  box.appendChild(msg);
+
+  const retry = createEl(
+    'p',
+    'student-status-retry-note',
+    '자동으로 다시 요청하지 않습니다. 다시 시도는 위쪽 다시 불러오기 버튼을 직접 누르세요.',
+  );
+  retry.style.margin = '0';
+  retry.style.fontSize = '0.88em';
+  box.appendChild(retry);
+
+  section.appendChild(box);
+}
+
+function renderStatusView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const rawMode = typeof safeInput.mode === 'string' && safeInput.mode.trim() ? safeInput.mode.trim() : null;
+  const modeKey = rawMode || 'unknown';
+
+  const root = createEl('section', 'student-status-view');
+  root.setAttribute('data-student-component', 'status');
+  root.setAttribute('data-mode', modeKey);
+  root.setAttribute('aria-label', '기기·세션·알림·진단 상태');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '10px';
+
+  const header = createEl('div', 'student-status-head');
+  header.style.display = 'flex';
+  header.style.justifyContent = 'space-between';
+  header.style.alignItems = 'center';
+  header.style.gap = '8px';
+  header.style.flexWrap = 'wrap';
+
+  const heading = createEl('h4', 'student-status-title', '알림 · 상태 · 진단 정보');
+  heading.style.margin = '0';
+  header.appendChild(heading);
+  header.appendChild(createEventsModeBadge(rawMode));
+  root.appendChild(header);
+
+  const notifSection = createStatusSectionCard('알림 (notifications)', 'notifications');
+  const notifications = Array.isArray(safeInput.notifications) ? safeInput.notifications : [];
+  if (notifications.length === 0) {
+    notifSection.setAttribute('data-status', 'empty');
+    const empty = createEl('p', 'student-status-empty', '주의할 알림이 없습니다. (알림 없음)');
+    empty.setAttribute('role', 'status');
+    empty.style.margin = '0';
+    notifSection.appendChild(empty);
+  } else {
+    notifSection.setAttribute('data-status', 'ok');
+    const ul = createEl('ul', 'student-notifications-list');
+    ul.style.margin = '0';
+    ul.style.paddingLeft = '18px';
+    ul.style.display = 'grid';
+    ul.style.gap = '4px';
+    for (const item of notifications) {
+      const resource = typeof item?.resource === 'string' && item.resource.trim() ? item.resource.trim() : 'unknown';
+      const code = typeof item?.code === 'string' && item.code.trim() ? item.code.trim() : 'UNVERIFIED';
+      const message = typeof item?.message === 'string' && item.message.trim() ? item.message.trim() : '메시지 없음';
+      const li = createEl('li', 'student-notification-item', `[${resource}] (${code}) ${message}`);
+      li.style.wordBreak = 'break-word';
+      ul.appendChild(li);
+    }
+    notifSection.appendChild(ul);
+  }
+  root.appendChild(notifSection);
+
+  const devicesRes = safeInput.devices && typeof safeInput.devices === 'object' ? safeInput.devices : { status: 'loading' };
+  const devicesStatus = normalizeStatus(devicesRes.status);
+  const devSection = createStatusSectionCard('등록 기기 (devices)', 'devices');
+  devSection.setAttribute('data-status', devicesStatus);
+  const devScope = createEl('p', 'student-status-scope', '관측 범위: 본인 명의로 등록되고 회수되지 않은 기기 최대 100개');
+  devScope.style.margin = '0';
+  devScope.style.fontSize = '0.85em';
+  devScope.style.color = '#475467';
+  devSection.appendChild(devScope);
+
+  if (devicesStatus === 'loading') {
+    const p = createEl('p', 'student-status-loading', '기기 정보를 불러오는 중입니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    devSection.appendChild(p);
+  } else if (devicesStatus === 'error') {
+    appendStatusErrorBox(devSection, '등록 기기 목록', devicesRes.error);
+  } else if (devicesStatus === 'ok' && Array.isArray(devicesRes.data)) {
+    if (devicesRes.data.length === 0) {
+      const p = createEl('p', 'student-status-empty', '등록된 기기가 없습니다.');
+      p.setAttribute('role', 'status');
+      p.style.margin = '0';
+      devSection.appendChild(p);
+    } else {
+      const ul = createEl('ul', 'student-devices-list');
+      ul.style.margin = '0';
+      ul.style.paddingLeft = '18px';
+      ul.style.display = 'grid';
+      ul.style.gap = '4px';
+      for (const dev of devicesRes.data) {
+        const label = typeof dev?.label === 'string' && dev.label.trim() ? dev.label.trim() : (typeof dev?.id === 'string' ? dev.id : '확인 불가');
+        const rawSt = typeof dev?.status === 'string' && Object.hasOwn(DEVICE_STATUS_LABELS, dev.status) ? dev.status : 'unknown';
+        const stLabel = DEVICE_STATUS_LABELS[rawSt];
+        const li = createEl('li', 'student-device-item', `${label} — ${stLabel}(${rawSt})`);
+        ul.appendChild(li);
+      }
+      devSection.appendChild(ul);
+    }
+  } else {
+    const p = createEl('p', 'student-status-unknown', '확인 불가: 기기 정보 형식을 확인할 수 없습니다.');
+    p.setAttribute('role', 'alert');
+    p.style.margin = '0';
+    devSection.appendChild(p);
+  }
+  root.appendChild(devSection);
+
+  const sessionsRes = safeInput.sessions && typeof safeInput.sessions === 'object' ? safeInput.sessions : { status: 'loading' };
+  const sessionsStatus = normalizeStatus(sessionsRes.status);
+  const sesSection = createStatusSectionCard('현재 세션 (sessions)', 'sessions');
+  sesSection.setAttribute('data-status', sessionsStatus);
+  const sesScope = createEl('p', 'student-status-scope', '관측 범위: 현재 검증된 연결 한 개만 대상입니다. 과거 세션 전체 목록이 아닙니다.');
+  sesScope.style.margin = '0';
+  sesScope.style.fontSize = '0.85em';
+  sesScope.style.color = '#475467';
+  sesSection.appendChild(sesScope);
+
+  if (sessionsStatus === 'loading') {
+    const p = createEl('p', 'student-status-loading', '세션 정보를 불러오는 중입니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    sesSection.appendChild(p);
+  } else if (sessionsStatus === 'error') {
+    appendStatusErrorBox(sesSection, '현재 세션 정보', sessionsRes.error);
+  } else if (sessionsStatus === 'ok' && Array.isArray(sessionsRes.data)) {
+    if (sessionsRes.data.length === 0) {
+      const p = createEl('p', 'student-status-empty', '현재 검증된 연결이 없습니다.');
+      p.setAttribute('role', 'status');
+      p.style.margin = '0';
+      sesSection.appendChild(p);
+    } else {
+      const ul = createEl('ul', 'student-sessions-list');
+      ul.style.margin = '0';
+      ul.style.paddingLeft = '18px';
+      ul.style.display = 'grid';
+      ul.style.gap = '4px';
+      for (const ses of sessionsRes.data) {
+        const id = typeof ses?.id === 'string' && ses.id.trim() ? ses.id.trim() : '확인 불가';
+        const rawSt = typeof ses?.status === 'string' && Object.hasOwn(SESSION_STATUS_LABELS, ses.status) ? ses.status : 'unknown';
+        const stLabel = SESSION_STATUS_LABELS[rawSt];
+        const li = createEl('li', 'student-session-item', `${id} — ${stLabel}(${rawSt})`);
+        ul.appendChild(li);
+      }
+      sesSection.appendChild(ul);
+    }
+  } else {
+    const p = createEl('p', 'student-status-unknown', '확인 불가: 세션 정보 형식을 확인할 수 없습니다.');
+    p.setAttribute('role', 'alert');
+    p.style.margin = '0';
+    sesSection.appendChild(p);
+  }
+  root.appendChild(sesSection);
+
+  const diagRes = safeInput.diagnostics && typeof safeInput.diagnostics === 'object' ? safeInput.diagnostics : { status: 'idle' };
+  const diagStatus = normalizeStatus(diagRes.status);
+  const diagSection = createStatusSectionCard('진단 정보 (diagnostics)', 'diagnostics');
+  diagSection.setAttribute('data-status', diagStatus);
+
+  let copyPayloadObj = {
+    status: diagStatus,
+    requestId: '확인 불가',
+    component: '확인 불가',
+    version: '확인 불가',
+    checkedAt: '확인 불가',
+    engine: { mode: '확인 불가', code: '확인 불가' },
+  };
+
+  if (diagStatus === 'loading') {
+    const p = createEl('p', 'student-status-loading', '진단 정보를 불러오는 중입니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    diagSection.appendChild(p);
+  } else if (diagStatus === 'error') {
+    appendStatusErrorBox(diagSection, '진단 정보', diagRes.error);
+  } else if (diagStatus === 'ok' && diagRes.data && typeof diagRes.data === 'object') {
+    const safeDiag = extractSafeDiagnostics(diagRes.data);
+    copyPayloadObj = safeDiag;
+    const dl = createEl('dl', 'student-diagnostics-dl');
+    dl.style.margin = '0';
+    dl.style.display = 'grid';
+    dl.style.gridTemplateColumns = 'auto 1fr';
+    dl.style.gap = '6px 12px';
+
+    createDecisionRow(dl, 'requestId', safeDiag.requestId);
+    createDecisionRow(dl, 'component', safeDiag.component);
+    createDecisionRow(dl, 'version', safeDiag.version);
+    createDecisionRow(dl, 'checkedAt', safeDiag.checkedAt);
+    createDecisionRow(dl, 'engine.mode', safeDiag.engine.mode);
+    createDecisionRow(dl, 'engine.code', safeDiag.engine.code);
+    diagSection.appendChild(dl);
+  } else {
+    const p = createEl('p', 'student-status-idle', '표시할 진단 정보가 아직 없습니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    diagSection.appendChild(p);
+  }
+
+  const copyBar = createEl('div', 'student-diagnostics-copy-bar');
+  copyBar.style.display = 'flex';
+  copyBar.style.alignItems = 'center';
+  copyBar.style.gap = '8px';
+  copyBar.style.flexWrap = 'wrap';
+  copyBar.style.marginTop = '4px';
+
+  const copyBtn = createEl('button', 'student-copy-diagnostics-btn', '도움정보 복사');
+  copyBtn.type = 'button';
+  copyBtn.setAttribute('aria-label', '도움정보 복사');
+  copyBtn.style.padding = '6px 12px';
+  copyBtn.style.borderRadius = '6px';
+  copyBtn.style.border = '1px solid #667085';
+  copyBtn.style.cursor = 'pointer';
+
+  const copyStatus = createEl('span', 'student-copy-diagnostics-status', '도움 요청용 안전 정보(비밀번호·토큰·API 키 제외)만 사용자가 누를 때 복사합니다.');
+  copyStatus.setAttribute('role', 'status');
+  copyStatus.style.fontSize = '0.85em';
+  copyStatus.style.color = '#475467';
+
+  copyBtn.addEventListener('click', () => {
+    const text = JSON.stringify(copyPayloadObj, null, 2);
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(
+        () => { copyStatus.textContent = '도움정보가 복사되었습니다. (비밀번호·토큰·API 키 미포함)'; },
+        () => { copyStatus.textContent = '복사에 실패했습니다. 브라우저 클립보드 권한을 확인하세요.'; },
+      );
+    } else {
+      copyStatus.textContent = '이 환경에서는 클립보드 복사를 사용할 수 없습니다.';
+    }
+  });
+
+  copyBar.appendChild(copyBtn);
+  copyBar.appendChild(copyStatus);
+  diagSection.appendChild(copyBar);
+  root.appendChild(diagSection);
+
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) {
@@ -1240,7 +1579,7 @@ export function createStudentView() {
     },
     renderDecision(input) { return renderDecisionView(input); },
     renderEvents(input) { return renderEventsView(input); },
-    renderStatus() { return '학생 구현 대기: 기기·세션·알림과 연결 점검 상태를 구분하세요.'; },
+    renderStatus(input) { return renderStatusView(input); },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
     renderAiConnection() { return '학생 구현 대기: 모델 응답 점검과 실제 사건 설명을 구분하고 AI 오류·취소·수동 복구를 안내하세요.'; },
     renderExplanation() { return '학생 구현 대기: 선택한 사건의 근거·규칙·현재 상태와 AI 설명을 연결하세요. 제안은 자동 실행하지 않습니다.'; },
