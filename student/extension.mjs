@@ -347,6 +347,256 @@ function renderSessionsSection(sessions) {
   return section;
 }
 
+const DECISION_META = Object.freeze({
+  allow: Object.freeze({
+    title: '접근 허용(allow)',
+    badge: '허용',
+    note: '정책상 접근 허용(allow) 판정입니다. 실제 업무 앱 접속 성공을 보장하지 않습니다.',
+    color: '#065f46',
+    bg: '#ecfdf5',
+    border: '#10b981',
+    borderStyle: 'solid',
+    role: 'status',
+  }),
+  deny: Object.freeze({
+    title: '접근 거부(deny)',
+    badge: '거부',
+    note: '정책상 접근 거부(deny) 판정입니다. 이 앱 접속은 허용되지 않았습니다.',
+    color: '#912018',
+    bg: '#fef3f2',
+    border: '#d92d20',
+    borderStyle: 'solid',
+    role: 'alert',
+  }),
+  challenge: Object.freeze({
+    title: '추가 확인 필요(challenge)',
+    badge: '주의',
+    note: '추가 인증 또는 확인이 필요합니다. 이 앱이 확인 절차를 대신 수행하지 않으며, 아직 허용되지 않았습니다.',
+    color: '#9a3412',
+    bg: '#fff7ed',
+    border: '#ea580c',
+    borderStyle: 'solid',
+    role: 'alert',
+  }),
+  unknown: Object.freeze({
+    title: '판정 확인 불가(unknown)',
+    badge: '확인 불가',
+    note: '판정을 확인할 수 없습니다. 허용되지 않음 상태이며 정상 접속으로 간주하지 마세요.',
+    color: '#5c3d00',
+    bg: '#fffaeb',
+    border: '#d97706',
+    borderStyle: 'dashed',
+    role: 'alert',
+  }),
+});
+
+function normalizeDecisionStatus(status) {
+  if (status === 'idle' || status === 'loading' || status === 'ok' || status === 'error') {
+    return status;
+  }
+  return 'unknown';
+}
+
+function createDecisionRow(dl, term, valueText) {
+  const dt = createEl('dt', 'student-decision-dt', term);
+  dt.style.fontWeight = '600';
+  const dd = createEl('dd', 'student-decision-dd', valueText);
+  dd.style.margin = '0';
+  dd.style.wordBreak = 'break-word';
+  dl.appendChild(dt);
+  dl.appendChild(dd);
+}
+
+function renderDecisionView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const status = normalizeDecisionStatus(safeInput.status);
+  const rawMode = typeof safeInput.mode === 'string' && safeInput.mode.trim() ? safeInput.mode.trim() : null;
+  const modeKey = rawMode || 'unknown';
+  const modeLabel = getModeLabel(rawMode);
+  const fallbackAppId = typeof safeInput.appId === 'string' && safeInput.appId.trim() ? safeInput.appId.trim() : null;
+
+  const root = createEl('section', 'student-decision-view');
+  root.setAttribute('data-student-component', 'decision');
+  root.setAttribute('data-status', status);
+  root.setAttribute('data-mode', modeKey);
+  root.setAttribute('aria-label', '업무 앱 접근 판정 결과');
+  if (fallbackAppId) root.setAttribute('data-app-id', fallbackAppId);
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '10px';
+
+  const header = createEl('div', 'student-decision-head');
+  header.style.display = 'flex';
+  header.style.justifyContent = 'space-between';
+  header.style.alignItems = 'center';
+  header.style.gap = '8px';
+  header.style.flexWrap = 'wrap';
+
+  const heading = createEl('h4', 'student-decision-title', '업무 앱 접근 판정');
+  heading.style.margin = '0';
+  header.appendChild(heading);
+
+  if (status !== 'idle' || rawMode !== null) {
+    const modeBadge = createEl('span', `student-mode-badge student-mode-${modeKey}`, `자료 상태: ${modeLabel}`);
+    modeBadge.setAttribute('data-mode-label', modeLabel);
+    modeBadge.style.fontSize = '0.85em';
+    modeBadge.style.fontWeight = '600';
+    modeBadge.style.padding = '2px 8px';
+    modeBadge.style.borderRadius = '4px';
+    modeBadge.style.border = '1px solid #98a2b3';
+    if (modeKey === 'demo') {
+      modeBadge.style.color = '#1e3a8a';
+      modeBadge.style.backgroundColor = '#eff6ff';
+      modeBadge.style.borderColor = '#3b82f6';
+    } else if (modeKey === 'disconnected') {
+      modeBadge.style.color = '#912018';
+      modeBadge.style.backgroundColor = '#fef3f2';
+      modeBadge.style.borderColor = '#d92d20';
+    } else if (modeKey === 'unknown') {
+      modeBadge.style.color = '#5c3d00';
+      modeBadge.style.backgroundColor = '#fffaeb';
+      modeBadge.style.borderColor = '#d97706';
+      modeBadge.style.borderStyle = 'dashed';
+    }
+    header.appendChild(modeBadge);
+  }
+  root.appendChild(header);
+
+  if (status === 'idle') {
+    root.setAttribute('data-decision', 'none');
+    const p = createEl('p', 'student-decision-idle', '앱을 골라 접속을 요청하세요.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (status === 'loading') {
+    root.setAttribute('data-decision', 'pending');
+    const p = createEl('p', 'student-decision-loading', '판정 확인 중입니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    p.style.fontWeight = '600';
+    root.appendChild(p);
+    if (fallbackAppId) {
+      const targetLine = createEl('p', 'student-decision-app', `요청 앱 ID: ${fallbackAppId}`);
+      targetLine.style.margin = '0';
+      root.appendChild(targetLine);
+    }
+    return root;
+  }
+
+  if (status === 'error') {
+    root.setAttribute('data-decision', 'error');
+    const rawMsg = safeInput.error?.message;
+    const message = typeof rawMsg === 'string' && rawMsg.trim()
+      ? rawMsg.trim()
+      : '오류 세부 정보를 확인할 수 없습니다.';
+
+    const box = createEl('div', 'student-decision-error');
+    box.setAttribute('role', 'alert');
+    box.style.padding = '10px';
+    box.style.borderRadius = '6px';
+    box.style.border = '1px solid #d92d20';
+    box.style.backgroundColor = '#fef3f2';
+    box.style.color = '#912018';
+    box.style.display = 'grid';
+    box.style.gap = '6px';
+
+    const title = createEl('p', 'student-decision-error-message', `요청 실패: ${message}`);
+    title.style.margin = '0';
+    title.style.fontWeight = '700';
+    box.appendChild(title);
+
+    const note = createEl(
+      'p',
+      'student-decision-error-note',
+      '이 결과는 접근 거부(deny) 판정이 아니며, 허용되지 않음 상태입니다. 정상 접속으로 간주하지 마세요.',
+    );
+    note.style.margin = '0';
+    note.style.fontSize = '0.9em';
+    box.appendChild(note);
+
+    if (fallbackAppId) {
+      const appLine = createEl('p', 'student-decision-app', `요청 앱 ID: ${fallbackAppId}`);
+      appLine.style.margin = '0';
+      appLine.style.fontSize = '0.9em';
+      box.appendChild(appLine);
+    }
+
+    root.appendChild(box);
+    return root;
+  }
+
+  const data = safeInput.data && typeof safeInput.data === 'object' ? safeInput.data : null;
+  const rawDecision = data?.decision;
+  const key = typeof rawDecision === 'string' && Object.hasOwn(DECISION_META, rawDecision)
+    ? rawDecision
+    : 'unknown';
+  const meta = DECISION_META[key];
+  const resolvedAppId = typeof data?.appId === 'string' && data.appId.trim()
+    ? data.appId.trim()
+    : (fallbackAppId || '확인 불가');
+  const reason = data
+    ? (typeof data.reason === 'string' && data.reason.trim() ? data.reason.trim() : '사유 정보 없음')
+    : '응답 데이터 형식을 확인할 수 없습니다.';
+  const checkedAt = typeof data?.checkedAt === 'string' && data.checkedAt.trim()
+    ? data.checkedAt.trim()
+    : '확인 불가';
+
+  root.setAttribute('data-decision', key);
+  root.setAttribute('data-app-id', resolvedAppId);
+
+  const box = createEl('div', `student-decision-card student-decision-${key}`);
+  box.setAttribute('role', meta.role);
+  box.style.padding = '10px';
+  box.style.borderRadius = '6px';
+  box.style.border = `1px ${meta.borderStyle} ${meta.border}`;
+  box.style.backgroundColor = meta.bg;
+  box.style.color = meta.color;
+  box.style.display = 'grid';
+  box.style.gap = '6px';
+
+  const summary = createEl('div', 'student-decision-summary');
+  summary.style.display = 'flex';
+  summary.style.alignItems = 'center';
+  summary.style.gap = '8px';
+  summary.style.flexWrap = 'wrap';
+
+  const badge = createEl('span', `student-decision-badge student-decision-badge-${key}`, meta.badge);
+  badge.style.padding = '2px 8px';
+  badge.style.borderRadius = '4px';
+  badge.style.fontWeight = '700';
+  badge.style.fontSize = '0.85em';
+  badge.style.border = `1px ${meta.borderStyle} ${meta.border}`;
+  summary.appendChild(badge);
+
+  const verdict = createEl('strong', 'student-decision-verdict', meta.title);
+  summary.appendChild(verdict);
+  box.appendChild(summary);
+
+  const note = createEl('p', 'student-decision-note', meta.note);
+  note.style.margin = '0';
+  note.style.fontSize = '0.9em';
+  box.appendChild(note);
+  root.appendChild(box);
+
+  const dl = createEl('dl', 'student-decision-dl');
+  dl.style.margin = '0';
+  dl.style.display = 'grid';
+  dl.style.gridTemplateColumns = 'auto 1fr';
+  dl.style.gap = '6px 12px';
+
+  createDecisionRow(dl, '앱 ID', resolvedAppId);
+  createDecisionRow(dl, '판정 사유', reason);
+  createDecisionRow(dl, '판정 시각', checkedAt);
+  root.appendChild(dl);
+
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) {
@@ -362,7 +612,7 @@ export function createStudentView() {
 
       return root;
     },
-    renderDecision() { return '학생 구현 대기: 서버의 판정과 이유를 연결하세요.'; },
+    renderDecision(input) { return renderDecisionView(input); },
     renderEvents() { return '학생 구현 대기: 본인 접속·XDR 기록을 연결하세요.'; },
     renderStatus() { return '학생 구현 대기: 기기·세션·알림과 연결 점검 상태를 구분하세요.'; },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
