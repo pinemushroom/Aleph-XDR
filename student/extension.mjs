@@ -597,6 +597,632 @@ function renderDecisionView(input) {
   return root;
 }
 
+const EVENT_KIND_LABELS = Object.freeze({
+  access: '접속 기록(access)',
+  xdr: 'XDR 경보(xdr)',
+});
+
+const ACCESS_STATUS_LABELS = Object.freeze({
+  allowed: '허용됨(allowed)',
+  denied: '거부됨(denied)',
+  unknown: '확인 불가(unknown)',
+});
+
+function clearChildren(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+function formatEventTime(rawAt) {
+  if (typeof rawAt !== 'string' || !rawAt.trim()) return '시각 확인 불가';
+  const original = rawAt.trim();
+  const parsed = Date.parse(original);
+  if (!Number.isFinite(parsed)) return original;
+  try {
+    const formatted = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date(parsed));
+    return `${formatted} KST (${original})`;
+  } catch {
+    return original;
+  }
+}
+
+function formatEventAppId(rawAppId) {
+  return typeof rawAppId === 'string' && rawAppId.trim()
+    ? rawAppId.trim()
+    : '앱 확인 불가(appId 없음)';
+}
+
+function formatEventKind(rawKind) {
+  if (typeof rawKind === 'string' && Object.hasOwn(EVENT_KIND_LABELS, rawKind)) {
+    return EVENT_KIND_LABELS[rawKind];
+  }
+  return '확인 불가(unknown)';
+}
+
+function createEventsModeBadge(rawMode) {
+  const modeKey = typeof rawMode === 'string' && rawMode.trim() ? rawMode.trim() : 'unknown';
+  const modeLabel = getModeLabel(rawMode);
+  const badge = createEl('span', `student-mode-badge student-mode-${modeKey}`, `자료 상태: ${modeLabel}`);
+  badge.setAttribute('data-mode-label', modeLabel);
+  badge.style.fontSize = '0.85em';
+  badge.style.fontWeight = '600';
+  badge.style.padding = '2px 8px';
+  badge.style.borderRadius = '4px';
+  badge.style.border = '1px solid #98a2b3';
+  if (modeKey === 'demo') {
+    badge.style.color = '#1e3a8a';
+    badge.style.backgroundColor = '#eff6ff';
+    badge.style.borderColor = '#3b82f6';
+  } else if (modeKey === 'disconnected') {
+    badge.style.color = '#912018';
+    badge.style.backgroundColor = '#fef3f2';
+    badge.style.borderColor = '#d92d20';
+  } else if (modeKey === 'unknown') {
+    badge.style.color = '#5c3d00';
+    badge.style.backgroundColor = '#fffaeb';
+    badge.style.borderColor = '#d97706';
+    badge.style.borderStyle = 'dashed';
+  }
+  return badge;
+}
+
+function createEventStateBadge(kind, rawValue) {
+  const labelMap = kind === 'access'
+    ? ACCESS_STATUS_LABELS
+    : (kind === 'session' ? SESSION_STATUS_LABELS : DEVICE_STATUS_LABELS);
+  const key = typeof rawValue === 'string' && Object.hasOwn(labelMap, rawValue) ? rawValue : 'unknown';
+  const baseLabel = labelMap[key];
+  const fullLabel = baseLabel.includes(`(${key})`) ? baseLabel : `${baseLabel}(${key})`;
+
+  const wrap = createEl('span', `student-event-state student-event-state-${kind} student-event-state-${key}`);
+  wrap.setAttribute(`data-state-${kind}`, key);
+  wrap.style.display = 'inline-flex';
+  wrap.style.alignItems = 'center';
+  wrap.style.gap = '6px';
+  wrap.style.flexWrap = 'wrap';
+
+  const isDanger = key === 'denied' || key === 'noncompliant' || key === 'revoked';
+  const isWarning = key === 'expired';
+  const isUnknown = key === 'unknown';
+
+  if (isDanger || isWarning) {
+    const alertTag = createEl('span', 'student-event-state-alert', '주의');
+    alertTag.style.fontWeight = '700';
+    alertTag.style.fontSize = '0.8em';
+    alertTag.style.padding = '1px 6px';
+    alertTag.style.borderRadius = '4px';
+    alertTag.style.color = '#ffffff';
+    alertTag.style.backgroundColor = isDanger ? '#b42318' : '#c2410c';
+    wrap.appendChild(alertTag);
+  }
+
+  const badge = createEl('span', `student-event-badge student-event-badge-${key}`, fullLabel);
+  badge.style.display = 'inline-block';
+  badge.style.padding = '2px 8px';
+  badge.style.borderRadius = '4px';
+  badge.style.fontWeight = '600';
+  badge.style.fontSize = '0.88em';
+  badge.style.border = '1px solid';
+
+  if (isDanger) {
+    badge.style.color = '#912018';
+    badge.style.backgroundColor = '#fef3f2';
+    badge.style.borderColor = '#d92d20';
+  } else if (isWarning) {
+    badge.style.color = '#9a3412';
+    badge.style.backgroundColor = '#fff7ed';
+    badge.style.borderColor = '#ea580c';
+  } else if (isUnknown) {
+    badge.style.color = '#5c3d00';
+    badge.style.backgroundColor = '#fffaeb';
+    badge.style.borderColor = '#d97706';
+    badge.style.borderStyle = 'dashed';
+  } else {
+    badge.style.color = '#065f46';
+    badge.style.backgroundColor = '#ecfdf5';
+    badge.style.borderColor = '#10b981';
+  }
+
+  wrap.appendChild(badge);
+  return wrap;
+}
+
+function createEventsFilterControl(id, labelText, filterKey, options, onChange) {
+  const wrap = createEl('div', 'student-events-filter-item');
+  wrap.style.display = 'grid';
+  wrap.style.gap = '4px';
+
+  const label = createEl('label', 'student-events-filter-label', labelText);
+  label.htmlFor = id;
+  label.setAttribute('for', id);
+  label.style.fontSize = '0.88em';
+  label.style.fontWeight = '600';
+
+  const select = createEl('select', 'student-events-filter-select');
+  select.id = id;
+  select.setAttribute('aria-label', labelText);
+  select.setAttribute('data-filter', filterKey);
+  select.style.padding = '6px 8px';
+  select.style.border = '1px solid #98a2b3';
+  select.style.borderRadius = '6px';
+  select.style.minWidth = '140px';
+
+  for (const opt of options) {
+    const optionEl = createEl('option', '', opt.label);
+    optionEl.value = opt.value;
+    optionEl.setAttribute('value', opt.value);
+    select.appendChild(optionEl);
+  }
+  select.value = 'all';
+  select.addEventListener('change', () => onChange(select.value));
+
+  wrap.appendChild(label);
+  wrap.appendChild(select);
+  return wrap;
+}
+
+function renderEventTextEntries(items, emptyText, listClassName) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return createEl('p', 'student-events-detail-empty', emptyText);
+  }
+  const ul = createEl('ul', listClassName);
+  ul.style.margin = '0';
+  ul.style.paddingLeft = '18px';
+  ul.style.display = 'grid';
+  ul.style.gap = '4px';
+
+  for (const item of items) {
+    const id = typeof item?.id === 'string' && item.id.trim() ? item.id.trim() : '확인 불가';
+    const text = typeof item?.text === 'string' && item.text.trim() ? item.text.trim() : '내용 없음';
+    const li = createEl('li', 'student-events-detail-item');
+    li.style.wordBreak = 'break-word';
+    li.appendChild(createEl('strong', 'student-events-entry-id', `[${id}] `));
+    li.appendChild(createEl('span', 'student-events-entry-text', text));
+    ul.appendChild(li);
+  }
+  return ul;
+}
+
+function renderEventsView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const status = normalizeStatus(safeInput.status);
+  const rawMode = typeof safeInput.mode === 'string' && safeInput.mode.trim() ? safeInput.mode.trim() : null;
+  const modeKey = rawMode || 'unknown';
+
+  const root = createEl('section', 'student-events-view');
+  root.setAttribute('data-student-component', 'events');
+  root.setAttribute('data-status', status);
+  root.setAttribute('data-mode', modeKey);
+  root.setAttribute('aria-label', '접속 기록 및 XDR 경보');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '10px';
+
+  const header = createEl('div', 'student-events-head');
+  header.style.display = 'flex';
+  header.style.justifyContent = 'space-between';
+  header.style.alignItems = 'center';
+  header.style.gap = '8px';
+  header.style.flexWrap = 'wrap';
+
+  const heading = createEl('h4', 'student-events-title', '접속 기록 · XDR 경보');
+  heading.style.margin = '0';
+  header.appendChild(heading);
+  header.appendChild(createEventsModeBadge(rawMode));
+  root.appendChild(header);
+
+  const scopeNote = createEl(
+    'p',
+    'student-events-scope',
+    '관측 범위: 본인의 최근 40건(저장된 XDR 경보 포함). 전체 이력이나 실시간 전체 위협 탐지가 아닙니다.',
+  );
+  scopeNote.style.margin = '0';
+  scopeNote.style.fontSize = '0.88em';
+  scopeNote.style.color = '#475467';
+  root.appendChild(scopeNote);
+
+  if (status === 'loading') {
+    root.setAttribute('data-events-state', 'loading');
+    const p = createEl('p', 'student-events-loading', '기록을 불러오는 중입니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (status === 'error') {
+    const isContractMismatch = safeInput.error?.code === 'CONTRACT_MISMATCH';
+    const rawMsg = safeInput.error?.message;
+    const message = typeof rawMsg === 'string' && rawMsg.trim()
+      ? rawMsg.trim()
+      : '오류 세부 정보를 확인할 수 없습니다.';
+
+    root.setAttribute('data-events-state', isContractMismatch ? 'contract-mismatch' : 'error');
+
+    const box = createEl('div', isContractMismatch ? 'student-events-mismatch' : 'student-events-error');
+    box.setAttribute('role', 'alert');
+    box.style.padding = '10px';
+    box.style.borderRadius = '6px';
+    box.style.display = 'grid';
+    box.style.gap = '4px';
+
+    if (isContractMismatch) {
+      box.style.border = '1px dashed #d97706';
+      box.style.backgroundColor = '#fffaeb';
+      box.style.color = '#5c3d00';
+      const title = createEl('p', 'student-events-error-message', `확인 불가: ${message}`);
+      title.style.margin = '0';
+      title.style.fontWeight = '700';
+      box.appendChild(title);
+      const note = createEl(
+        'p',
+        'student-events-error-note',
+        '응답 형식을 확인할 수 없어 이전 기록 목록과 상세 정보는 표시하지 않습니다. 정상으로 간주하지 마세요.',
+      );
+      note.style.margin = '0';
+      note.style.fontSize = '0.9em';
+      box.appendChild(note);
+    } else {
+      box.style.border = '1px solid #d92d20';
+      box.style.backgroundColor = '#fef3f2';
+      box.style.color = '#912018';
+      const title = createEl('p', 'student-events-error-message', `기록을 불러오지 못했습니다: ${message}`);
+      title.style.margin = '0';
+      title.style.fontWeight = '700';
+      box.appendChild(title);
+      const note = createEl(
+        'p',
+        'student-events-error-note',
+        '빈 목록이 아니라 조회 실패입니다. 이전 기록 목록과 상세 정보는 표시하지 않습니다.',
+      );
+      note.style.margin = '0';
+      note.style.fontSize = '0.9em';
+      box.appendChild(note);
+    }
+
+    root.appendChild(box);
+    return root;
+  }
+
+  if (status !== 'ok' || !Array.isArray(safeInput.data)) {
+    root.setAttribute('data-events-state', 'unknown');
+    const p = createEl(
+      'p',
+      'student-events-unknown',
+      '확인 불가: 기록 목록 형식을 확인할 수 없습니다. 이전 기록 목록과 상세 정보는 표시하지 않습니다.',
+    );
+    p.setAttribute('role', 'alert');
+    p.style.margin = '0';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (safeInput.data.length === 0) {
+    root.setAttribute('data-events-state', 'empty');
+    const emptyBox = createEl('div', 'student-events-empty');
+    emptyBox.setAttribute('role', 'status');
+    emptyBox.style.padding = '10px';
+    emptyBox.style.border = '1px solid #d0d5dd';
+    emptyBox.style.borderRadius = '6px';
+    emptyBox.style.backgroundColor = '#f9fafb';
+    const emptyText = createEl('p', 'student-events-empty-text', '표시할 기록이 없습니다.');
+    emptyText.style.margin = '0';
+    emptyBox.appendChild(emptyText);
+    root.appendChild(emptyBox);
+    return root;
+  }
+
+  root.setAttribute('data-events-state', 'ok');
+
+  const sortedEvents = safeInput.data
+    .map((event, idx) => ({
+      event: event && typeof event === 'object' ? event : {},
+      idx,
+      ts: typeof event?.at === 'string' ? Date.parse(event.at) : NaN,
+    }))
+    .sort((a, b) => {
+      const aOk = Number.isFinite(a.ts);
+      const bOk = Number.isFinite(b.ts);
+      if (aOk && bOk && b.ts !== a.ts) return b.ts - a.ts;
+      if (aOk !== bOk) return aOk ? -1 : 1;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.event);
+
+  const kindSet = new Set(['access', 'xdr']);
+  const appIdSet = new Set();
+  const accessSet = new Set(['allowed', 'denied', 'unknown']);
+
+  for (const event of sortedEvents) {
+    if (typeof event.kind === 'string' && event.kind.trim()) {
+      kindSet.add(event.kind.trim());
+    }
+    if (typeof event.appId === 'string' && event.appId.trim()) {
+      appIdSet.add(event.appId.trim());
+    }
+    if (typeof event.state?.access === 'string' && event.state.access.trim()) {
+      accessSet.add(event.state.access.trim());
+    }
+  }
+
+  const kindOptions = [
+    { value: 'all', label: '전체' },
+    ...[...kindSet].map((value) => ({
+      value,
+      label: Object.hasOwn(EVENT_KIND_LABELS, value) ? EVENT_KIND_LABELS[value] : value,
+    })),
+  ];
+
+  const appOptions = [
+    { value: 'all', label: '전체' },
+    ...[...appIdSet].sort((a, b) => a.localeCompare(b)).map((value) => ({ value, label: value })),
+  ];
+
+  const accessOptions = [
+    { value: 'all', label: '전체' },
+    ...[...accessSet].map((value) => ({
+      value,
+      label: Object.hasOwn(ACCESS_STATUS_LABELS, value) ? ACCESS_STATUS_LABELS[value] : value,
+    })),
+  ];
+
+  const filters = { kind: 'all', appId: 'all', access: 'all' };
+  let selectedEventId = null;
+  let currentFiltered = sortedEvents;
+  const rowButtons = new Map();
+
+  const filterBar = createEl('div', 'student-events-filters');
+  filterBar.setAttribute('aria-label', '보안 기록 필터');
+  filterBar.style.display = 'flex';
+  filterBar.style.flexWrap = 'wrap';
+  filterBar.style.gap = '10px';
+  filterBar.style.alignItems = 'end';
+
+  const countText = createEl('p', 'student-events-count', '');
+  countText.setAttribute('role', 'status');
+  countText.style.margin = '0';
+  countText.style.fontSize = '0.9em';
+  countText.style.fontWeight = '600';
+
+  const listWrap = createEl('div', 'student-events-list-wrap');
+  const detailWrap = createEl('section', 'student-events-detail');
+  detailWrap.setAttribute('aria-label', '선택한 기록 상세');
+  detailWrap.setAttribute('aria-live', 'polite');
+  detailWrap.style.padding = '12px';
+  detailWrap.style.border = '1px solid #d0d5dd';
+  detailWrap.style.borderRadius = '6px';
+  detailWrap.style.backgroundColor = '#f9fafb';
+  detailWrap.style.display = 'grid';
+  detailWrap.style.gap = '8px';
+
+  function syncButtonPressed() {
+    for (const [id, btn] of rowButtons.entries()) {
+      btn.setAttribute('aria-pressed', id === selectedEventId ? 'true' : 'false');
+    }
+  }
+
+  function renderDetail() {
+    clearChildren(detailWrap);
+    const selected = selectedEventId === null
+      ? null
+      : currentFiltered.find((item) => {
+        const itemId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '확인 불가';
+        return itemId === selectedEventId;
+      });
+
+    if (!selected) {
+      selectedEventId = null;
+      detailWrap.removeAttribute('data-student-event-detail');
+      const placeholder = createEl(
+        'p',
+        'student-events-detail-placeholder',
+        '각 기록의 상세 버튼을 눌러 근거·규칙·접속/세션/기기 상태를 확인하세요.',
+      );
+      placeholder.style.margin = '0';
+      detailWrap.appendChild(placeholder);
+      syncButtonPressed();
+      return;
+    }
+
+    const eventId = typeof selected.id === 'string' && selected.id.trim() ? selected.id.trim() : '확인 불가';
+    detailWrap.setAttribute('data-student-event-detail', eventId);
+
+    const detailHeading = createEl('h5', 'student-events-detail-title', `기록 상세: ${eventId}`);
+    detailHeading.style.margin = '0';
+    detailWrap.appendChild(detailHeading);
+
+    const metaList = createEl('dl', 'student-events-detail-meta');
+    metaList.style.margin = '0';
+    metaList.style.display = 'grid';
+    metaList.style.gridTemplateColumns = 'auto 1fr';
+    metaList.style.gap = '6px 12px';
+
+    createDecisionRow(metaList, '사건 ID', eventId);
+    createDecisionRow(metaList, '종류', formatEventKind(selected.kind));
+    createDecisionRow(metaList, '시각', formatEventTime(selected.at));
+    createDecisionRow(metaList, '업무 앱', formatEventAppId(selected.appId));
+    createDecisionRow(metaList, '요약', typeof selected.summary === 'string' && selected.summary.trim() ? selected.summary : '요약 없음');
+    detailWrap.appendChild(metaList);
+
+    const stateHeading = createEl('h6', 'student-events-sub-title', '기록 당시 상태(세 항목 분리 표시)');
+    stateHeading.style.margin = '4px 0 0 0';
+    detailWrap.appendChild(stateHeading);
+
+    const stateDl = createEl('dl', 'student-events-state-dl');
+    stateDl.style.margin = '0';
+    stateDl.style.display = 'grid';
+    stateDl.style.gridTemplateColumns = 'auto 1fr';
+    stateDl.style.gap = '6px 12px';
+    stateDl.style.alignItems = 'center';
+
+    const stateObj = selected.state && typeof selected.state === 'object' ? selected.state : {};
+    const stateEntries = [
+      { label: '접속 상태(access)', kind: 'access', value: stateObj.access },
+      { label: '세션 상태(session)', kind: 'session', value: stateObj.session },
+      { label: '기기 상태(device)', kind: 'device', value: stateObj.device },
+    ];
+    for (const entry of stateEntries) {
+      const dt = createEl('dt', 'student-events-state-dt', entry.label);
+      dt.style.fontWeight = '600';
+      const dd = createEl('dd', 'student-events-state-dd');
+      dd.style.margin = '0';
+      dd.appendChild(createEventStateBadge(entry.kind, entry.value));
+      stateDl.appendChild(dt);
+      stateDl.appendChild(dd);
+    }
+    detailWrap.appendChild(stateDl);
+
+    const evidenceHeading = createEl('h6', 'student-events-sub-title', '근거(evidence)');
+    evidenceHeading.style.margin = '4px 0 0 0';
+    detailWrap.appendChild(evidenceHeading);
+    detailWrap.appendChild(renderEventTextEntries(selected.evidence, '표시할 근거가 없습니다.', 'student-events-evidence-list'));
+
+    const rulesHeading = createEl('h6', 'student-events-sub-title', '적용 규칙(rules)');
+    rulesHeading.style.margin = '4px 0 0 0';
+    detailWrap.appendChild(rulesHeading);
+    detailWrap.appendChild(renderEventTextEntries(selected.rules, '표시할 규칙이 없습니다.', 'student-events-rules-list'));
+
+    syncButtonPressed();
+  }
+
+  function applyFiltersAndRenderList() {
+    currentFiltered = sortedEvents.filter((event) => {
+      const rowKind = typeof event.kind === 'string' && event.kind.trim() ? event.kind.trim() : 'unknown';
+      if (filters.kind !== 'all' && rowKind !== filters.kind) return false;
+
+      const rowAppId = typeof event.appId === 'string' && event.appId.trim() ? event.appId.trim() : '';
+      if (filters.appId !== 'all' && rowAppId !== filters.appId) return false;
+
+      const rowAccess = typeof event.state?.access === 'string' && event.state.access.trim()
+        ? event.state.access.trim()
+        : 'unknown';
+      if (filters.access !== 'all' && rowAccess !== filters.access) return false;
+
+      return true;
+    });
+
+    countText.textContent = `표시 ${currentFiltered.length}건 / 전체 ${sortedEvents.length}건`;
+    clearChildren(listWrap);
+    rowButtons.clear();
+
+    if (currentFiltered.length === 0) {
+      const noMatch = createEl('p', 'student-events-no-match', '선택한 필터 조건에 맞는 기록이 없습니다.');
+      noMatch.setAttribute('role', 'status');
+      noMatch.style.margin = '0';
+      listWrap.appendChild(noMatch);
+      renderDetail();
+      return;
+    }
+
+    const ul = createEl('ul', 'student-events-list');
+    ul.style.listStyle = 'none';
+    ul.style.margin = '0';
+    ul.style.padding = '0';
+    ul.style.display = 'grid';
+    ul.style.gap = '8px';
+
+    for (const event of currentFiltered) {
+      const eventId = typeof event.id === 'string' && event.id.trim() ? event.id.trim() : '확인 불가';
+      const li = createEl('li', 'student-events-row');
+      li.setAttribute('data-student-event-id', eventId);
+      li.style.padding = '10px';
+      li.style.border = '1px solid #d0d5dd';
+      li.style.borderRadius = '6px';
+      li.style.display = 'grid';
+      li.style.gap = '6px';
+
+      const top = createEl('div', 'student-events-row-top');
+      top.style.display = 'flex';
+      top.style.justifyContent = 'space-between';
+      top.style.alignItems = 'center';
+      top.style.gap = '8px';
+      top.style.flexWrap = 'wrap';
+
+      const metaGroup = createEl('div', 'student-events-row-meta');
+      metaGroup.style.display = 'flex';
+      metaGroup.style.alignItems = 'center';
+      metaGroup.style.gap = '8px';
+      metaGroup.style.flexWrap = 'wrap';
+
+      metaGroup.appendChild(createEl('strong', 'student-events-row-id', `ID: ${eventId}`));
+      metaGroup.appendChild(createEl('span', 'student-events-row-kind', formatEventKind(event.kind)));
+
+      const timeEl = createEl('time', 'student-events-row-time', formatEventTime(event.at));
+      if (typeof event.at === 'string' && event.at.trim()) {
+        timeEl.setAttribute('datetime', event.at.trim());
+      }
+      metaGroup.appendChild(timeEl);
+
+      metaGroup.appendChild(createEl('span', 'student-events-row-app', `앱: ${formatEventAppId(event.appId)}`));
+
+      const detailBtn = createEl('button', 'student-events-detail-btn', `${eventId} 상세`);
+      detailBtn.type = 'button';
+      detailBtn.setAttribute('aria-label', `${eventId} 상세`);
+      detailBtn.setAttribute('aria-pressed', eventId === selectedEventId ? 'true' : 'false');
+      detailBtn.style.padding = '4px 10px';
+      detailBtn.style.borderRadius = '6px';
+      detailBtn.style.border = '1px solid #667085';
+      detailBtn.style.cursor = 'pointer';
+      detailBtn.addEventListener('click', () => {
+        selectedEventId = eventId;
+        renderDetail();
+      });
+      rowButtons.set(eventId, detailBtn);
+
+      top.appendChild(metaGroup);
+      top.appendChild(detailBtn);
+      li.appendChild(top);
+
+      const summary = createEl(
+        'p',
+        'student-events-row-summary',
+        typeof event.summary === 'string' && event.summary.trim() ? event.summary : '요약 없음',
+      );
+      summary.style.margin = '0';
+      summary.style.wordBreak = 'break-word';
+      li.appendChild(summary);
+
+      ul.appendChild(li);
+    }
+
+    listWrap.appendChild(ul);
+    renderDetail();
+  }
+
+  filterBar.appendChild(createEventsFilterControl('student-events-filter-kind', '기록 종류', 'kind', kindOptions, (val) => {
+    filters.kind = val;
+    applyFiltersAndRenderList();
+  }));
+  filterBar.appendChild(createEventsFilterControl('student-events-filter-app', '업무 앱', 'appId', appOptions, (val) => {
+    filters.appId = val;
+    applyFiltersAndRenderList();
+  }));
+  filterBar.appendChild(createEventsFilterControl('student-events-filter-access', '접속 상태', 'access', accessOptions, (val) => {
+    filters.access = val;
+    applyFiltersAndRenderList();
+  }));
+
+  root.appendChild(filterBar);
+  root.appendChild(countText);
+  root.appendChild(listWrap);
+  root.appendChild(detailWrap);
+
+  applyFiltersAndRenderList();
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) {
@@ -613,7 +1239,7 @@ export function createStudentView() {
       return root;
     },
     renderDecision(input) { return renderDecisionView(input); },
-    renderEvents() { return '학생 구현 대기: 본인 접속·XDR 기록을 연결하세요.'; },
+    renderEvents(input) { return renderEventsView(input); },
     renderStatus() { return '학생 구현 대기: 기기·세션·알림과 연결 점검 상태를 구분하세요.'; },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
     renderAiConnection() { return '학생 구현 대기: 모델 응답 점검과 실제 사건 설명을 구분하고 AI 오류·취소·수동 복구를 안내하세요.'; },
