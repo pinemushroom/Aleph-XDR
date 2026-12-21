@@ -1760,6 +1760,47 @@ function renderAiConnectionView(input) {
   return root;
 }
 
+function formatStateUnknownList(stateObj) {
+  const st = stateObj && typeof stateObj === 'object' ? stateObj : {};
+  const entries = [
+    ['접속', st.access],
+    ['세션', st.session],
+    ['기기', st.device],
+  ];
+  const unknowns = [];
+  for (const [label, val] of entries) {
+    if (val === 'unknown' || val === undefined || val === null || String(val).trim() === '') {
+      unknowns.push(`${label}: 확인 불가(unknown)`);
+    }
+  }
+  return unknowns;
+}
+
+function renderExplanationErrorBox(code, message, detailReason, keepAttributeEventId) {
+  const root = createEl('section', 'student-explanation-view');
+  root.setAttribute('data-student-component', 'explanation');
+  root.setAttribute('data-status', 'error');
+  root.setAttribute('aria-label', 'AI 사건 설명 오류');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d92d20';
+  root.style.borderRadius = '8px';
+  root.style.backgroundColor = '#fef3f2';
+  root.style.color = '#912018';
+  root.style.display = 'grid';
+  root.style.gap = '6px';
+
+  if (keepAttributeEventId) {
+    root.removeAttribute('data-student-explanation-event');
+  }
+
+  root.appendChild(createEl('strong', 'student-explanation-error-title', `AI 설명 실패: [${code}] ${message}`));
+  if (detailReason) {
+    root.appendChild(createEl('p', 'student-explanation-error-reason', detailReason));
+  }
+  root.appendChild(createEl('p', 'student-explanation-keep-note', '기록은 그대로 유지됩니다.'));
+  return root;
+}
+
 function renderExplanationView(input) {
   const safeInput = input && typeof input === 'object' ? input : {};
   const eventObj = safeInput.event && typeof safeInput.event === 'object' ? safeInput.event : null;
@@ -1767,62 +1808,166 @@ function renderExplanationView(input) {
   const res = safeInput.explanation && typeof safeInput.explanation === 'object'
     ? safeInput.explanation
     : { status: 'idle' };
-  const status = normalizeStatus(res.status);
+  const rawStatus = typeof res.status === 'string' ? res.status : 'idle';
   const checkedAt = typeof safeInput.checkedAt === 'string' && safeInput.checkedAt.trim()
     ? safeInput.checkedAt.trim()
     : (typeof res.meta?.checkedAt === 'string' && res.meta.checkedAt.trim() ? res.meta.checkedAt.trim() : '확인 불가');
 
+  if (rawStatus === 'error') {
+    const code = sanitizeSafeErrorText(res.error?.code, 'UNVERIFIED');
+    const message = sanitizeSafeErrorText(res.error?.message, '오류 세부 정보를 확인할 수 없습니다.');
+    return renderExplanationErrorBox(code, message, '설명 요청에 실패했습니다.', true);
+  }
+
+  if (!eventObj || !eventId) {
+    const root = createEl('section', 'student-explanation-view');
+    root.setAttribute('data-student-component', 'explanation');
+    root.setAttribute('data-status', 'no-event');
+    root.setAttribute('aria-label', 'AI 사건 설명 대상 없음');
+    root.style.padding = '12px';
+    root.style.border = '1px solid #d0d5dd';
+    root.style.borderRadius = '8px';
+    root.appendChild(createEl('p', 'student-explanation-select-prompt', '보안 기록에서 기록을 먼저 고르세요.'));
+    return root;
+  }
+
+  const status = normalizeStatus(rawStatus);
   const root = createEl('section', 'student-explanation-view');
   root.setAttribute('data-student-component', 'explanation');
   root.setAttribute('data-status', status);
-  root.setAttribute('aria-label', 'AI 사건 설명 기초 표시');
+  root.setAttribute('aria-label', 'AI 사건 설명');
   root.style.padding = '12px';
   root.style.border = '1px solid #d0d5dd';
   root.style.borderRadius = '8px';
   root.style.display = 'grid';
-  root.style.gap = '6px';
+  root.style.gap = '8px';
 
   if (status === 'idle') {
-    root.appendChild(createEl('p', 'student-explanation-idle', '선택한 기록의 AI 설명을 요청하기 전입니다.'));
+    root.appendChild(createEl('p', 'student-explanation-idle', `사건 ID: ${eventId} — 선택한 기록의 AI 설명을 요청하기 전입니다.`));
     return root;
   }
 
   if (status === 'loading') {
-    root.appendChild(createEl('p', 'student-explanation-loading', 'AI 설명을 불러오는 중입니다.'));
+    root.appendChild(createEl('p', 'student-explanation-loading', `설명 요청 중입니다. (사건 ID: ${eventId})`));
     return root;
   }
 
-  if (status === 'error') {
-    const code = sanitizeSafeErrorText(res.error?.code, 'UNVERIFIED');
-    const message = sanitizeSafeErrorText(res.error?.message, '오류 세부 정보를 확인할 수 없습니다.');
-    const box = createEl('div', 'student-explanation-error');
-    box.setAttribute('role', 'alert');
-    box.style.padding = '10px';
-    box.style.border = '1px solid #d92d20';
-    box.style.borderRadius = '6px';
-    box.style.backgroundColor = '#fef3f2';
-    box.style.color = '#912018';
-    box.appendChild(createEl('p', 'student-explanation-error-msg', `AI 설명 실패 [${code}]: ${message}`));
-    box.appendChild(createEl('p', 'student-explanation-keep-note', '기록은 그대로 유지됩니다.'));
-    root.appendChild(box);
-    return root;
+  if (status !== 'ok' || !res.data || typeof res.data !== 'object') {
+    return renderExplanationErrorBox('CONTRACT_MISMATCH', 'AI 설명 형식을 확인할 수 없습니다.', '이전 설명을 표시하지 않습니다.', true);
   }
 
-  if (status === 'ok' && res.data && typeof res.data === 'object') {
-    if (eventId) root.setAttribute('data-student-explanation-event', eventId);
-    const summary = typeof res.data.summary === 'string' && res.data.summary.trim()
-      ? res.data.summary.trim()
-      : '요약 정보 없음';
-    root.appendChild(createEl('strong', 'student-explanation-event-id', `사건 ID: ${eventId || '확인 불가'}`));
-    root.appendChild(createEl('p', 'student-explanation-summary', summary));
-    root.appendChild(createEl('p', 'student-explanation-checked-at', `확인 시각: ${checkedAt}`));
-    return root;
+  const data = res.data;
+  if (data.executed === true) {
+    return renderExplanationErrorBox(
+      'EXECUTED_REJECTED',
+      '이미 실행되었다고 표시된 AI 설명은 사용할 수 없습니다.',
+      '설명·제안만으로 조치가 실행된 것으로 처리하지 않습니다.',
+      true,
+    );
   }
 
-  root.appendChild(createEl('p', 'student-explanation-unknown', '확인 불가: AI 설명 형식을 확인할 수 없습니다. 기록은 그대로 유지됩니다.'));
+  const evidenceList = Array.isArray(eventObj.evidence) ? eventObj.evidence : [];
+  const evidenceMap = new Map();
+  for (const ev of evidenceList) {
+    if (ev && typeof ev.id === 'string' && ev.id.trim()) {
+      evidenceMap.set(ev.id.trim(), typeof ev.text === 'string' ? ev.text : '');
+    }
+  }
+
+  const evidenceIds = Array.isArray(data.evidenceIds) ? data.evidenceIds : [];
+  const missingIds = [];
+  const matchedEvidence = [];
+  for (const rawId of evidenceIds) {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || !evidenceMap.has(id)) {
+      missingIds.push(id || '확인 불가');
+    } else {
+      matchedEvidence.push({ id, text: evidenceMap.get(id) });
+    }
+  }
+
+  if (missingIds.length > 0) {
+    return renderExplanationErrorBox(
+      'EVIDENCE_MISMATCH',
+      `근거가 맞지 않아 설명을 표시할 수 없습니다: ${missingIds.join(', ')}`,
+      '선택한 기록의 근거 ID와 일치하지 않으며 없는 근거를 만들어 맞추지 않습니다.',
+      true,
+    );
+  }
+
+  root.setAttribute('data-student-explanation-event', eventId);
+
+  root.appendChild(createEl('h4', 'student-explanation-title', 'AI 설명(참고용)'));
+  root.appendChild(createEl('p', 'student-explanation-event-id', `사건 ID: ${eventId}`));
+  root.appendChild(createEl('p', 'student-explanation-summary', typeof data.summary === 'string' ? data.summary : '요약 없음'));
+  root.appendChild(createEl('p', 'student-explanation-checked-at', `확인 시각: ${checkedAt}`));
+
+  const evSec = createEl('section', 'student-explanation-evidence');
+  evSec.appendChild(createEl('h5', 'student-explanation-sub', '인용한 근거'));
+  if (matchedEvidence.length === 0) {
+    evSec.appendChild(createEl('p', 'student-explanation-empty', '인용한 근거가 없습니다.'));
+  } else {
+    const ul = createEl('ul', 'student-explanation-evidence-list');
+    for (const item of matchedEvidence) {
+      ul.appendChild(createEl('li', 'student-explanation-evidence-item', `${item.id} — ${item.text}`));
+    }
+    evSec.appendChild(ul);
+  }
+  root.appendChild(evSec);
+
+  const ruleSec = createEl('section', 'student-explanation-rules');
+  ruleSec.appendChild(createEl('h5', 'student-explanation-sub', '규칙'));
+  const rules = Array.isArray(eventObj.rules) ? eventObj.rules : [];
+  if (rules.length === 0) {
+    ruleSec.appendChild(createEl('p', 'student-explanation-empty', '표시할 규칙이 없습니다.'));
+  } else {
+    const ul = createEl('ul', 'student-explanation-rules-list');
+    for (const r of rules) {
+      const rId = typeof r?.id === 'string' ? r.id : '확인 불가';
+      const rText = typeof r?.text === 'string' ? r.text : '';
+      ul.appendChild(createEl('li', 'student-explanation-rule-item', `${rId} — ${rText}`));
+    }
+    ruleSec.appendChild(ul);
+  }
+  root.appendChild(ruleSec);
+
+  const stateSec = createEl('section', 'student-explanation-state');
+  stateSec.appendChild(createEl('h5', 'student-explanation-sub', '확인 불가 상태'));
+  const unknowns = formatStateUnknownList(eventObj.state);
+  if (unknowns.length === 0) {
+    stateSec.appendChild(createEl('p', 'student-explanation-unknown-none', '없음'));
+  } else {
+    const ul = createEl('ul', 'student-explanation-unknown-list');
+    for (const u of unknowns) {
+      ul.appendChild(createEl('li', 'student-explanation-unknown-item', u));
+    }
+    stateSec.appendChild(ul);
+  }
+  root.appendChild(stateSec);
+
+  const propSec = createEl('section', 'student-explanation-proposals');
+  propSec.appendChild(createEl('h5', 'student-explanation-sub', '제안(참고용 · 미실행)'));
+  const proposals = Array.isArray(data.proposals) ? data.proposals : [];
+  const supportedActions = Array.isArray(eventObj.supportedActions) ? eventObj.supportedActions : [];
+
+  if (proposals.length === 0) {
+    const reasonText = supportedActions.length === 0
+      ? '연동 시스템이 지원하는 조치가 없어 제안이 없습니다(정상).'
+      : 'AI가 제안한 조치가 없습니다.';
+    propSec.appendChild(createEl('p', 'student-explanation-proposals-empty', reasonText));
+  } else {
+    const ul = createEl('ul', 'student-explanation-proposals-list');
+    for (const p of proposals) {
+      const act = typeof p?.action === 'string' ? p.action : '확인 불가';
+      const reason = typeof p?.reason === 'string' ? p.reason : '';
+      ul.appendChild(createEl('li', 'student-explanation-proposal-item', `${act} — ${reason} (사람 확인이 필요하며 실행되지 않았습니다)`));
+    }
+    propSec.appendChild(ul);
+  }
+  root.appendChild(propSec);
+
   return root;
 }
-
 export function createStudentView() {
   return {
     renderIdentity(input) {
