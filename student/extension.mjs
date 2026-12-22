@@ -2013,6 +2013,330 @@ function renderExplanationView(input) {
 
   return okRoot;
 }
+const KNOWN_ACTION_STATUSES = new Set([
+  'idle',
+  'loading',
+  'prepared',
+  'executing',
+  'pending',
+  'succeeded',
+  'denied',
+  'failed',
+  'unknown',
+  'expired',
+  'error',
+]);
+
+function hasPrintableActionValue(value) {
+  return (typeof value === 'string' && value.trim().length > 0)
+    || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function toPrintableActionString(value) {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+function formatActionStatusMeta(status) {
+  switch (status) {
+    case 'idle':
+      return {
+        label: '아직 미실행(idle)',
+        note: '실행된 보안 조치가 없습니다. AI 설명·제안만으로 조치가 실행되지 않습니다.',
+        isAlert: false,
+      };
+    case 'loading':
+      return {
+        label: '조치 준비 또는 결과 조회 중(loading)',
+        note: '조치 준비 또는 연동 시스템 결과 조회를 진행 중입니다. 결과가 아직 확인되지 않았습니다(완료 아님).',
+        isAlert: false,
+      };
+    case 'prepared':
+      return {
+        label: '준비됨·미실행(prepared)',
+        note: '조치 준비만 되었으며 아직 실행되지 않았습니다. 사건·근거 ID·조치·실제 대상·확인 기한을 확인한 뒤 제공 화면의 ‘대상과 조치를 확인했으며 집행합니다’ 버튼으로 직접 진행하거나 ‘조치 화면 취소’로 닫으세요.',
+        isAlert: false,
+      };
+    case 'executing':
+      return {
+        label: '서버에 전달 중(executing)',
+        note: '조치 요청을 서버에 전달 중입니다. 결과가 아직 확인되지 않았습니다(완료 아님).',
+        isAlert: false,
+      };
+    case 'pending':
+      return {
+        label: '서버 접수·처리 중(pending)',
+        note: '서버가 요청을 받아 처리 중입니다. 서버가 받았다는 응답(ACK)은 실제 보안 효과가 아닙니다. 결과가 아직 확인되지 않았습니다(완료 아님).',
+        isAlert: false,
+      };
+    case 'succeeded':
+      return {
+        label: '효과 확인(succeeded)',
+        note: '연동 시스템 관측에서 실제 효과 적용(effectApplied: true)이 확인되었습니다.',
+        isAlert: false,
+      };
+    case 'denied':
+      return {
+        label: '거절(denied)',
+        note: '연동 시스템이 조치 요청을 거절했습니다.',
+        isAlert: true,
+      };
+    case 'failed':
+      return {
+        label: '실패(failed)',
+        note: '연동 시스템에서 조치가 실패했습니다.',
+        isAlert: true,
+      };
+    case 'unknown':
+      return {
+        label: '결과 불명(unknown)',
+        note: '효과 없음으로도 성공으로도 단정하지 마세요. 제공 화면의 ‘연동 시스템 결과만 재조회’ 버튼으로 결과만 다시 조회하세요.',
+        isAlert: true,
+      };
+    case 'expired':
+      return {
+        label: '확인 기한 지남(expired)',
+        note: '조치 확인 기한이 지났습니다. 제공 화면에서 다시 준비하세요.',
+        isAlert: true,
+      };
+    case 'error':
+      return {
+        label: '요청 처리 안 됨(error)',
+        note: '요청이 처리되지 않았습니다. 오류 내용을 확인하고 필요하면 직접 다시 시도하세요.',
+        isAlert: true,
+      };
+    default:
+      return {
+        label: '결과 불명(unknown)',
+        note: '상태 값을 확인할 수 없습니다. 효과 없음으로도 성공으로도 단정하지 말고 결과만 다시 조회하세요.',
+        isAlert: true,
+      };
+  }
+}
+
+function renderActionView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const rawStatus = typeof safeInput.status === 'string' && safeInput.status.trim()
+    ? safeInput.status.trim()
+    : 'idle';
+  const incomingStatus = KNOWN_ACTION_STATUSES.has(rawStatus) ? rawStatus : 'unknown';
+
+  const eventObj = safeInput.event && typeof safeInput.event === 'object' ? safeInput.event : null;
+  const eventId = toPrintableActionString(eventObj?.id) || null;
+  const evidenceIds = Array.isArray(eventObj?.evidence)
+    ? eventObj.evidence.map((ev) => toPrintableActionString(ev?.id)).filter(Boolean)
+    : [];
+  const supportedActions = Array.isArray(eventObj?.supportedActions) ? eventObj.supportedActions : [];
+
+  const actionId = toPrintableActionString(safeInput.actionId) || null;
+  const targetObj = safeInput.target && typeof safeInput.target === 'object' ? safeInput.target : null;
+  const targetId = toPrintableActionString(targetObj?.id) || null;
+  const targetGeneration = hasPrintableActionValue(targetObj?.generation)
+    ? toPrintableActionString(targetObj.generation)
+    : null;
+
+  const receiptObj = safeInput.receipt && typeof safeInput.receipt === 'object' ? safeInput.receipt : null;
+  const requestId = toPrintableActionString(receiptObj?.requestId) || null;
+  const receiptId = toPrintableActionString(receiptObj?.receiptId) || null;
+  const receiptEventId = toPrintableActionString(receiptObj?.eventId) || null;
+  const receiptActionId = toPrintableActionString(receiptObj?.actionId) || null;
+  const receiptStatus = toPrintableActionString(receiptObj?.status) || null;
+  const receiptVersion = hasPrintableActionValue(receiptObj?.version)
+    ? toPrintableActionString(receiptObj.version)
+    : null;
+  const receiptReplayed = typeof receiptObj?.replayed === 'boolean' ? receiptObj.replayed : null;
+
+  const observationObj = safeInput.observation && typeof safeInput.observation === 'object'
+    ? safeInput.observation
+    : null;
+  const observedAt = toPrintableActionString(observationObj?.observedAt) || null;
+  const effectApplied = observationObj?.effectApplied;
+
+  const confirmationExpiresAt = toPrintableActionString(safeInput.confirmationExpiresAt) || null;
+  const safeMessage = sanitizeSafeErrorText(safeInput.message, '');
+
+  const eventMismatch = Boolean(receiptEventId && eventId && receiptEventId !== eventId);
+  const actionMismatch = Boolean(receiptActionId && actionId && receiptActionId !== actionId);
+  const hasIntentMismatch = eventMismatch || actionMismatch;
+
+  let effectiveStatus = incomingStatus;
+  let downgradeReason = '';
+
+  if (incomingStatus === 'succeeded') {
+    if (effectApplied !== true) {
+      effectiveStatus = 'unknown';
+      downgradeReason = '전달된 상태는 succeeded이지만 실제 효과 관측(observation.effectApplied === true)이 확인되지 않아 결과 불명(unknown)으로 처리합니다.';
+    } else if (hasIntentMismatch) {
+      effectiveStatus = 'unknown';
+      downgradeReason = '영수증의 사건·조치 식별자가 현재 사건·조치와 일치하지 않아 결과 불명(unknown)으로 처리합니다.';
+    }
+  } else if (hasIntentMismatch && incomingStatus !== 'idle') {
+    downgradeReason = '주의: 영수증의 사건·조치 식별자가 현재 선택 대상과 일치하지 않습니다. 현재 대상에 확정 적용하지 마세요.';
+  }
+
+  const meta = formatActionStatusMeta(effectiveStatus);
+
+  const root = createEl('section', 'student-action-view');
+  root.setAttribute('data-student-component', 'action');
+  root.setAttribute('data-status', effectiveStatus);
+  root.setAttribute('data-action-state', effectiveStatus);
+  if (rawStatus !== effectiveStatus) {
+    root.setAttribute('data-raw-status', rawStatus);
+  }
+  if (eventId) {
+    root.setAttribute('data-student-action-event', eventId);
+  }
+  if (requestId && !hasIntentMismatch) {
+    root.setAttribute('data-student-action-request', requestId);
+  }
+  root.setAttribute('aria-label', '보안 조치 요청 상태 및 결과');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '8px';
+
+  const head = createEl('div', 'student-action-head');
+  head.style.display = 'flex';
+  head.style.justifyContent = 'space-between';
+  head.style.alignItems = 'center';
+  head.style.gap = '8px';
+  head.style.flexWrap = 'wrap';
+  const title = createEl('h4', 'student-action-title', '보안 조치 상태');
+  title.style.margin = '0';
+  head.appendChild(title);
+
+  const badge = createEl('strong', `student-action-badge student-action-badge-${effectiveStatus}`, meta.label);
+  badge.style.padding = '2px 8px';
+  badge.style.borderRadius = '999px';
+  badge.style.border = '1px solid #98a2b3';
+  badge.style.fontSize = '0.9em';
+  head.appendChild(badge);
+  root.appendChild(head);
+
+  const statusBox = createEl('div', 'student-action-status-box');
+  statusBox.setAttribute('role', meta.isAlert ? 'alert' : 'status');
+  statusBox.style.padding = '10px';
+  statusBox.style.borderRadius = '6px';
+  statusBox.style.border = meta.isAlert
+    ? '1px solid #d92d20'
+    : (effectiveStatus === 'succeeded' ? '1px solid #10b981' : '1px solid #667085');
+  statusBox.style.backgroundColor = meta.isAlert
+    ? '#fef3f2'
+    : (effectiveStatus === 'succeeded' ? '#ecfdf5' : '#f8fafc');
+  statusBox.style.color = meta.isAlert
+    ? '#912018'
+    : (effectiveStatus === 'succeeded' ? '#065f46' : '#101828');
+  statusBox.style.display = 'grid';
+  statusBox.style.gap = '4px';
+
+  const noteP = createEl('p', 'student-action-status-note', meta.note);
+  noteP.style.margin = '0';
+  statusBox.appendChild(noteP);
+
+  if (downgradeReason) {
+    const downP = createEl('p', 'student-action-downgrade-reason', downgradeReason);
+    downP.style.margin = '0';
+    downP.style.fontWeight = '700';
+    statusBox.appendChild(downP);
+  }
+
+  let errMsgRendered = '';
+  if (effectiveStatus === 'error') {
+    const errCode = sanitizeSafeErrorText(safeInput.error?.code, 'UNVERIFIED');
+    errMsgRendered = sanitizeSafeErrorText(safeInput.error?.message, '오류 세부 정보를 확인할 수 없습니다.');
+    const errP = createEl('p', 'student-action-error', `요청 처리 안 됨 [${errCode}]: ${errMsgRendered}`);
+    errP.style.margin = '0';
+    errP.style.fontWeight = '700';
+    statusBox.appendChild(errP);
+  }
+
+  if (safeMessage && (effectiveStatus !== 'error' || safeMessage !== errMsgRendered)) {
+    const msgP = createEl('p', 'student-action-message', `안내 메시지: ${safeMessage}`);
+    msgP.style.margin = '0';
+    statusBox.appendChild(msgP);
+  }
+
+  if (effectiveStatus === 'succeeded') {
+    const obsP = createEl(
+      'p',
+      'student-action-effect-verified',
+      `effectApplied: true · 관측 시각: ${observedAt || '확인 불가'} · receiptId: ${receiptId || '확인 불가'}`,
+    );
+    obsP.style.margin = '0';
+    obsP.style.fontWeight = '700';
+    statusBox.appendChild(obsP);
+  }
+
+  if (receiptReplayed === true) {
+    const replayP = createEl(
+      'p',
+      'student-action-replayed',
+      '중복 요청 재응답(replayed: true): 기존 요청에 대한 재응답이며 새 조치를 중복 실행하지 않았습니다.',
+    );
+    replayP.style.margin = '0';
+    replayP.style.fontWeight = '600';
+    statusBox.appendChild(replayP);
+  }
+
+  root.appendChild(statusBox);
+
+  const dl = createEl('dl', 'student-action-dl');
+  dl.style.margin = '0';
+  dl.style.display = 'grid';
+  dl.style.gridTemplateColumns = 'auto 1fr';
+  dl.style.gap = '6px 12px';
+
+  if (eventId) createDecisionRow(dl, 'event.id', eventId);
+  if (evidenceIds.length > 0) createDecisionRow(dl, '근거 ID', evidenceIds.join(', '));
+  if (actionId) createDecisionRow(dl, 'actionId', actionId);
+  if (targetId) createDecisionRow(dl, 'target.id', targetId);
+  if (targetGeneration !== null) createDecisionRow(dl, 'target.generation', targetGeneration);
+  if (confirmationExpiresAt) {
+    createDecisionRow(dl, '확인 기한', confirmationExpiresAt);
+  } else if (effectiveStatus === 'prepared') {
+    createDecisionRow(dl, '확인 기한', '확인 불가');
+  }
+  if (requestId) createDecisionRow(dl, 'receipt.requestId', requestId);
+  if (receiptId) createDecisionRow(dl, 'receipt.receiptId', receiptId);
+  if (receiptStatus) createDecisionRow(dl, 'receipt.status', receiptStatus);
+  if (receiptVersion !== null) createDecisionRow(dl, 'receipt.version', receiptVersion);
+  if (receiptReplayed !== null) createDecisionRow(dl, 'receipt.replayed', String(receiptReplayed));
+  if (receiptEventId && eventMismatch) createDecisionRow(dl, 'receipt.eventId(불일치)', receiptEventId);
+  if (receiptActionId && actionMismatch) createDecisionRow(dl, 'receipt.actionId(불일치)', receiptActionId);
+  if (observedAt) createDecisionRow(dl, 'observation.observedAt', observedAt);
+  if (typeof effectApplied === 'boolean') createDecisionRow(dl, 'observation.effectApplied', String(effectApplied));
+
+  if (dl.children.length > 0) {
+    root.appendChild(dl);
+  }
+
+  if (eventObj && supportedActions.length === 0) {
+    const scopeP = createEl(
+      'p',
+      'student-action-scope-note',
+      '현재 기록에는 연동 시스템이 지원하는 조치가 없어(supportedActions 빈 배열) 조치 준비 버튼이 나오지 않는 것이 정상입니다.',
+    );
+    scopeP.style.margin = '0';
+    scopeP.style.fontSize = '0.85em';
+    scopeP.style.color = '#475467';
+    root.appendChild(scopeP);
+  }
+
+  const guideP = createEl(
+    'p',
+    'student-action-control-guide',
+    '조치 준비·실행 확인·결과 재조회·조치 화면 취소는 제공 화면의 버튼을 직접 사용하세요. ‘조치 화면 취소’는 이미 서버에 전달된 조치 효과를 되돌리지 않습니다.',
+  );
+  guideP.style.margin = '0';
+  guideP.style.fontSize = '0.85em';
+  guideP.style.color = '#475467';
+  root.appendChild(guideP);
+
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) {
@@ -2034,6 +2358,6 @@ export function createStudentView() {
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
     renderAiConnection(input) { return renderAiConnectionView(input); },
     renderExplanation(input) { return renderExplanationView(input); },
-    renderAction() { return '학생 구현 대기: 현재 사건·조치·실제 대상·사람 확인·ACK와 원천 효과·unknown을 구분하세요.'; },
+    renderAction(input) { return renderActionView(input); },
   };
 }
