@@ -63,6 +63,17 @@
 - **재현·이전 환경 복원:** 새 빈 폴더에 원하는 커밋을 `git clone`하고, `.env.example`을 참고해 필요한 비밀 없는 설정만 다시 구성합니다. 기존 폴더의 인증·설정 파일을 무작정 복사하지 않습니다.
 - **제한 사항:** Windows DPAPI(`CurrentUser`)로 암호화된 자격 정보는 다른 사용자 계정이나 다른 PC로 파일만 복사해 복원할 수 없습니다. SQLite DB가 설정되지 않은 기본 `demo` 상태에서는 별도 조치 이력이 파일로 남지 않습니다.
 
+### 4.4 SQLite 조치 이력 DB 복원 및 확인 절차
+- **복원 담당자:** 담당자·운영자(학생이 직접 운영 DB를 덮어쓰거나 스키마·트리거를 임의 변경하지 않습니다).
+- **사전 준비 및 안전 복원 순서:**
+  1. 대상 서버·프로세스 중지 후, 현재 사용 중인 DB 경로(`existingDatabasePath` 기준 기존 일반 파일, 심볼릭 링크 아님, `nlink === 1`)의 현상을 프로젝트 밖 격리 폴더에 먼저 보관합니다.
+  2. 프로젝트 밖 안전 저장소의 백업본을 **새 복원 대상 파일(또는 별도 검증 경로)**로 복사합니다. 기존 활성 DB를 무작정 덮어쓰지 않고, `src/actions/store.mjs` 계약에 맞는 기존 일반 파일 경로로 연결을 전환합니다.
+  3. 불변 트리거(`alekov_action_intents`, `alekov_action_audit` 수정·삭제 금지, `alekov_action_state` 삭제 금지·버전 단조 증가)를 우회하는 SQL 수정·삭제는 수행하지 않습니다.
+- **복원 후 확인 절차:**
+  1. 파일 속성 확인: 대상 경로가 절대경로의 기존 일반 파일이고 심볼릭 링크·`nlink > 1`이 아닌지 확인합니다.
+  2. 무결성·스키마 확인: SQLite 점검(`PRAGMA integrity_check;`, `PRAGMA foreign_keys;`)과 `alekov_action_intents`, `alekov_action_state`, `alekov_action_audit`, 트리거 존재 여부를 확인합니다.
+  3. 앱·기록 확인: 지정 경로로 서버를 재기동한 뒤 `GET /api/actions/{requestId}` 또는 `원천 결과만 재조회`로 기존 이력이 읽히는지 확인합니다(`ACTION_STORE_FAILED`·`ACTION_UNSUPPORTED` 발생 시 성공으로 보지 않고 담당자에게 인계).
+
 ## 5. 미완료 · 미해결 사항
 
 - **19단계 실집행:** 보안 조치를 실제로 처리하는 연결(`effectApplied: true`)은 아직 준비되지 않았습니다.
