@@ -5,7 +5,7 @@
 - **작성 기준일:** 2026-12-22
 - **기준 커밋:** `40c0664` (`20단계 저장점`, `origin/main`)
 - **원격 저장소:** `https://github.com/pinemushroom/Aleph-XDR.git`
-- **Git 최상위 경로 / 앱 작업 폴더:** `C:\Users\songm\Desktop\alekov-starter-0.2.21\on-client`
+- **Git 최상위 경로 / 앱 작업 폴더:** `<프로젝트 폴더>`
 - **제공 문서 보존 안내:** 기존 `docs/` 내 제공 문서 15개와 `README.md` 본문은 수정하지 않고 보존했습니다. 이 문서는 실제 확인한 사실과 코드 원문을 바탕으로 작성했으며, 실행하지 않은 절차는 **미확인**으로 구분합니다.
 
 ---
@@ -28,7 +28,7 @@
 `node_modules/`, `.git/`을 제외한 주요 프로젝트 구조입니다.
 
 ```text
-C:\Users\songm\Desktop\alekov-starter-0.2.21\on-client\
+<프로젝트 폴더>\
 |-- .env.example                 # 비밀 없는 런타임 설정 견본 (키 이름만 제공)
 |-- .gitignore                   # node_modules/, .env, .env.*, !.env.example 등 제외
 |-- .on-starter-manifest.json    # 제공 시작 틀 매니페스트
@@ -61,7 +61,7 @@ C:\Users\songm\Desktop\alekov-starter-0.2.21\on-client\
 
 ### 3.1 PowerShell 여는 위치
 ```powershell
-Set-Location -LiteralPath "C:\Users\songm\Desktop\alekov-starter-0.2.21\on-client"
+Set-Location -LiteralPath "<프로젝트 폴더>"
 ```
 
 ### 3.2 `package.json` 스크립트와 실행 명령
@@ -231,3 +231,5 @@ flowchart LR
 - **비밀값 보호:** 키·토큰·비밀번호·개인 설정 파일(`.env`, `native.json`, `sdp-host.json`, 인증서·개인키)은 저장소·문서 밖에 보관하고 커밋·캡처·채팅에 포함하지 않습니다.
 - **판정 범위:** 21단계 공식 판정은 서버 AI가 제출된 커밋의 README·학생 문서·글로 쓴 구성도·코드·설정 견본의 일치 여부를 읽고 판정합니다. 서버가 문서 명령을 직접 실행하지는 않습니다.
 - **21단계 제출 방식:** 워크벤치 `포털 제출 준비`(13~20단계용) 대신 과제 화면에 저장소 주소와 40자리 커밋을 직접 입력합니다. 비공개 저장소는 과제 화면의 「비공개 저장소 원문 준비 방법」 안내에 따라 프로젝트 밖 폴더에서 `student-source-cli.mjs`로 JSON 원문 묶음을 생성해 제출합니다.
+
+> **22단계 릴리스·재현 기록 및 데이터 보존 계획:** [학생 릴리스 및 재현 기록 (`docs/STUDENT_RELEASE_RECORD.md`)](STUDENT_RELEASE_RECORD.md) — 버전 상태(`0.2.21` 검증 중인 버전), 별도 빈 폴더 재현 결과, 13~21단계 누적 표, 데이터 보존·백업·복원 절차와 제한을 함께 확인하세요.

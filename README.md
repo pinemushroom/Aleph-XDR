@@ -29,7 +29,7 @@ npm start도 같은 서버를 켭니다. 기본 실행은 실제 회사 시스�
 ## 학생 작성 요약 (나몰빼미 · 13~21단계)
 
 - **목적:** 보안 Agent **‘나몰빼미’**(제공 서버·문서 기본 표시명: `케셰브`)는 직원이 자신의 로그인·기기·세션 상태, 업무 앱 접근 판정, 접속·XDR 기록, AI 연결/사건 설명, 보안 조치 상태, 설치 패키지의 OSV 알려진 취약점 조회 결과를 한 화면에서 확인하는 로컬 보안 앱입니다.
-- **기준 저장소 / 경로:** `https://github.com/pinemushroom/Aleph-XDR.git` / `C:\Users\songm\Desktop\alekov-starter-0.2.21\on-client` (기준 커밋 `40c0664`, `20단계 저장점`)
+- **기준 저장소 / 버전:** `https://github.com/pinemushroom/Aleph-XDR.git` (포털 제출용: `https://github.com/pinemushroom/Aleph-XDR`) / `0.2.21` (**검증 중인 버전**, 재현 기준 커밋 `5d706712fd00a04d678d11d004d6d688bd1bc040`, 작업 경로 `<프로젝트 폴더>`)
 - **기능 및 제공·학생 경계:**
   - **학생 작성(`student/`):** `student/extension.mjs`의 `createStudentView()` 렌더 함수 8개(`renderIdentity`, `renderDecision`, `renderEvents`, `renderStatus`, `renderAiConnection`, `renderExplanation`, `renderAction`, `renderVulnerabilities`)와 `student/engine-adapter.mjs`(`createEngine(host)` 및 기본 `disconnected` export). DOM은 `createElement`와 `textContent`로만 작성하며 직접 `fetch`·`XMLHttpRequest`·`innerHTML`·비밀 입력 칸을 쓰지 않습니다.
   - **제공 영역(수정 금지):** `src/server.mjs` 로컬 HTTP 서버 및 연동 모듈(`src/actions/`, `src/ai/`, `src/connection/`, `src/engine/`, `src/learner-support/`, `src/vulnerabilities/`, `vendor/clco-http.mjs`), `public/` 화면·요청/취소/세대 관리, `tools/` 실행·패키징 도구, 기존 `docs/` 문서 15개.
@@ -46,4 +46,4 @@ npm start도 같은 서버를 켭니다. 기본 실행은 실제 회사 시스�
   - 오류별 확인·복구 순서(`ON_AI_PROVISIONING_PENDING`, `PROJECT_NOT_CONFIGURED`, `LOCKFILE_UNVERIFIABLE`, `INVALID_PORT`, `ACTION_*` 등)와 실제 버튼 목록은 `docs/STUDENT_RUNBOOK.md` 5·7장 및 `docs/CONNECTION_TROUBLESHOOT.md`를 따릅니다.
   - OSV는 알려진 취약점 데이터베이스이며 `none_found`만으로 패키지나 앱 전체 안전을 보장할 수 없습니다. 미조회·실패(`not_configured`, `not_checked`, `unverifiable`, `error`)는 `취약점 없음`이 아닙니다.
   - **미확인 항목:** `tools\start-alekov.ps1` 실행 및 Node `v26.15.0` 동작, `npm.cmd start` / `npm.cmd run package-app`, 실제 AI 승인·설명 응답(`ON_AI_PROVISIONING_PENDING`), 실제 SDP 연결·조치 집행(`effectApplied: true`), 실제 `package-lock.json` 패키지 행 대조(`PROJECT_NOT_CONFIGURED`), 서로 다른 두 기록 간 전환, OSV 조회 중 취소·네트워크 탭 재조회 확인.
-- **상세 문서:** [학생용 실행 설명서와 시스템 구성도 (`docs/STUDENT_RUNBOOK.md`)](docs/STUDENT_RUNBOOK.md)
+- **상세 문서:** [학생용 실행 설명서와 시스템 구성도 (`docs/STUDENT_RUNBOOK.md`)](docs/STUDENT_RUNBOOK.md) · [학생 릴리스 및 재현 기록·데이터 보존 계획 (`docs/STUDENT_RELEASE_RECORD.md`)](docs/STUDENT_RELEASE_RECORD.md)
