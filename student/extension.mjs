@@ -2337,6 +2337,358 @@ function renderActionView(input) {
   return root;
 }
 
+const EXACT_PACKAGE_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function getVulnOverallMeta(dataStatus) {
+  switch (dataStatus) {
+    case 'complete':
+      return {
+        label: '모두 조회(complete)',
+        desc: 'package-lock.json과 설치된 node_modules 메타데이터를 대조한 범위에서 허용된 공개 패키지 조회를 마쳤습니다.',
+        isAlert: false,
+      };
+    case 'partial':
+      return {
+        label: '일부 조회 실패(partial)',
+        desc: '일부 패키지 조회에 실패했습니다. 이미 받은 취약점 ID는 유지하며, 실패·미조회 항목은 ‘취약점 없음’이 아닙니다.',
+        isAlert: true,
+      };
+    case 'not_checked':
+      return {
+        label: '아직 조회 안 함(not_checked)',
+        desc: '승인된 공개 조회 대상이 없거나 아직 조회하지 않은 미조회 상태입니다. ‘취약점 없음’이 아닙니다.',
+        isAlert: false,
+      };
+    case 'not_configured':
+      return {
+        label: '조회 준비 미완료·프로젝트 설정 없음(not_configured)',
+        desc: '조회 대상 프로젝트 설정이 필요합니다(운영자 준비 항목, 허용 목록이 비어 있으면 정상). ‘취약점 없음’이 아닙니다.',
+        isAlert: false,
+      };
+    case 'unverifiable':
+      return {
+        label: 'lock 파일 확인 불가(unverifiable)',
+        desc: 'package-lock.json 또는 설치된 패키지 버전 메타데이터를 확인할 수 없습니다. ‘취약점 없음’이 아닙니다.',
+        isAlert: true,
+      };
+    default:
+      return {
+        label: '조회 확인 불가(unverifiable)',
+        desc: '전체 조회 상태를 확인할 수 없습니다. ‘취약점 없음’이 아닙니다.',
+        isAlert: true,
+      };
+  }
+}
+
+function getVulnPackageStatusLabel(pkgStatus, vulnCount) {
+  if (pkgStatus === 'known_vulnerabilities') {
+    return '알려진 항목 있음(known_vulnerabilities)';
+  }
+  if (pkgStatus === 'none_found') {
+    return vulnCount > 0
+      ? '알려진 항목 없음(none_found) · 전달된 ID 함께 표시(확인 필요)'
+      : '알려진 항목 없음(none_found) — 조회 범위 기준, 전체 안전 보장 아님';
+  }
+  if (pkgStatus === 'unverifiable') {
+    return vulnCount > 0
+      ? '일부 확인·전체 조회 확인 불가(unverifiable)'
+      : '조회 확인 불가(unverifiable) — 취약점 없음 아님';
+  }
+  return vulnCount > 0
+    ? '일부 확인·전체 조회 확인 불가(unknown)'
+    : '조회 확인 불가(unknown) — 취약점 없음 아님';
+}
+
+function renderVulnerabilitiesView(input) {
+  const safeInput = input && typeof input === 'object' ? input : {};
+  const rawStatus = typeof safeInput.status === 'string' && safeInput.status.trim()
+    ? safeInput.status.trim()
+    : 'idle';
+  const status = rawStatus === 'idle' || rawStatus === 'loading' || rawStatus === 'error' || rawStatus === 'ok'
+    ? rawStatus
+    : 'error';
+  const rawMode = typeof safeInput.mode === 'string' && safeInput.mode.trim()
+    ? safeInput.mode.trim()
+    : null;
+  const modeKey = rawMode || 'unknown';
+
+  const root = createEl('section', 'student-vulnerabilities-view');
+  root.setAttribute('data-student-component', 'vulnerabilities');
+  root.setAttribute('data-status', status);
+  root.setAttribute('data-mode', modeKey);
+  root.setAttribute('aria-label', '설치 패키지 버전 및 OSV 취약점 조회 결과');
+  root.style.padding = '12px';
+  root.style.border = '1px solid #d0d5dd';
+  root.style.borderRadius = '8px';
+  root.style.display = 'grid';
+  root.style.gap = '8px';
+
+  const head = createEl('div', 'student-vuln-head');
+  head.style.display = 'flex';
+  head.style.justifyContent = 'space-between';
+  head.style.alignItems = 'center';
+  head.style.gap = '8px';
+  head.style.flexWrap = 'wrap';
+  const title = createEl('h4', 'student-vuln-title', '설치 패키지 · OSV 알려진 취약점 조회');
+  title.style.margin = '0';
+  head.appendChild(title);
+  head.appendChild(createEventsModeBadge(rawMode));
+  root.appendChild(head);
+
+  const scopeNote = createEl(
+    'p',
+    'student-vuln-osv-scope',
+    'OSV는 알려진 취약점 데이터베이스입니다. 조회 결과가 없다는 사실(none_found)만으로 해당 패키지나 앱 전체가 안전하다고 보장할 수 없습니다.',
+  );
+  scopeNote.style.margin = '0';
+  scopeNote.style.fontSize = '0.85em';
+  scopeNote.style.color = '#475467';
+  root.appendChild(scopeNote);
+
+  const manualNote = createEl(
+    'p',
+    'student-vuln-manual-note',
+    '자동으로 다시 조회하지 않습니다. 조회·취소·재조회는 보호 현황의 제공 화면 버튼을 직접 누르세요. 새 조회나 취소 시 이전 표는 현재 결과로 남기지 않습니다.',
+  );
+  manualNote.style.margin = '0';
+  manualNote.style.fontSize = '0.85em';
+  manualNote.style.color = '#475467';
+  root.appendChild(manualNote);
+
+  if (status === 'idle') {
+    root.setAttribute('data-vuln-state', 'idle');
+    const p = createEl('p', 'student-vuln-idle', '조회 전입니다. 이전 조회 결과 표는 표시하지 않습니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (status === 'loading') {
+    root.setAttribute('data-vuln-state', 'loading');
+    const p = createEl('p', 'student-vuln-loading', '조회 중입니다. 이전 조회 표는 표시하지 않습니다.');
+    p.setAttribute('role', 'status');
+    p.style.margin = '0';
+    p.style.fontWeight = '600';
+    root.appendChild(p);
+    return root;
+  }
+
+  if (status === 'error') {
+    root.setAttribute('data-vuln-state', 'error');
+    const code = sanitizeSafeErrorText(safeInput.error?.code, 'UNVERIFIED');
+    const message = sanitizeSafeErrorText(
+      safeInput.error?.message,
+      rawStatus === 'error' ? '오류 세부 정보를 확인할 수 없습니다.' : '조회 상태 형식을 확인할 수 없습니다.',
+    );
+
+    const errBox = createEl('div', 'student-vuln-error');
+    errBox.setAttribute('role', 'alert');
+    errBox.style.padding = '10px';
+    errBox.style.borderRadius = '6px';
+    errBox.style.border = '1px solid #d92d20';
+    errBox.style.backgroundColor = '#fef3f2';
+    errBox.style.color = '#912018';
+    errBox.style.display = 'grid';
+    errBox.style.gap = '4px';
+
+    const msgP = createEl('p', 'student-vuln-error-message', `조회 실패: [${code}] ${message}`);
+    msgP.style.margin = '0';
+    msgP.style.fontWeight = '700';
+    errBox.appendChild(msgP);
+
+    const warnP = createEl(
+      'p',
+      'student-vuln-error-note',
+      '조회 실패는 ‘취약점 없음’이 아닙니다. 이전 표는 지웠으며, 보호 현황의 ‘설치 패키지 조회’ 버튼을 직접 눌러 다시 조회하세요.',
+    );
+    warnP.style.margin = '0';
+    warnP.style.fontSize = '0.9em';
+    errBox.appendChild(warnP);
+
+    root.appendChild(errBox);
+    return root;
+  }
+
+  const data = safeInput.data && typeof safeInput.data === 'object' ? safeInput.data : null;
+  if (!data) {
+    const errBox = createEl('div', 'student-vuln-error');
+    errBox.setAttribute('role', 'alert');
+    errBox.style.padding = '10px';
+    errBox.style.borderRadius = '6px';
+    errBox.style.border = '1px solid #d92d20';
+    errBox.style.backgroundColor = '#fef3f2';
+    errBox.style.color = '#912018';
+    errBox.appendChild(createEl('p', 'student-vuln-error-message', '조회 실패: 조회 데이터 형식을 확인할 수 없습니다. ‘취약점 없음’이 아닙니다.'));
+    root.appendChild(errBox);
+    return root;
+  }
+
+  const rawDataStatus = typeof data.status === 'string' && data.status.trim()
+    ? data.status.trim()
+    : 'unverifiable';
+  const dataStatus = rawDataStatus === 'complete'
+    || rawDataStatus === 'partial'
+    || rawDataStatus === 'not_checked'
+    || rawDataStatus === 'not_configured'
+    || rawDataStatus === 'unverifiable'
+    ? rawDataStatus
+    : 'unverifiable';
+
+  const metaInfo = getVulnOverallMeta(dataStatus);
+  root.setAttribute('data-vulnerabilities-status', dataStatus);
+
+  const summaryBox = createEl('div', `student-vuln-summary student-vuln-summary-${dataStatus}`);
+  summaryBox.setAttribute('role', metaInfo.isAlert ? 'alert' : 'status');
+  summaryBox.style.padding = '10px';
+  summaryBox.style.borderRadius = '6px';
+  summaryBox.style.border = metaInfo.isAlert
+    ? '1px solid #d92d20'
+    : (dataStatus === 'complete' ? '1px solid #10b981' : '1px solid #667085');
+  summaryBox.style.backgroundColor = metaInfo.isAlert
+    ? '#fef3f2'
+    : (dataStatus === 'complete' ? '#ecfdf5' : '#f8fafc');
+  summaryBox.style.color = metaInfo.isAlert
+    ? '#912018'
+    : (dataStatus === 'complete' ? '#065f46' : '#101828');
+  summaryBox.style.display = 'grid';
+  summaryBox.style.gap = '4px';
+
+  summaryBox.appendChild(createEl('strong', 'student-vuln-overall-status', metaInfo.label));
+  const descP = createEl('p', 'student-vuln-overall-desc', metaInfo.desc);
+  descP.style.margin = '0';
+  summaryBox.appendChild(descP);
+  root.appendChild(summaryBox);
+
+  const lockfileVersion = (typeof data.lockfileVersion === 'number' && Number.isFinite(data.lockfileVersion))
+    || (typeof data.lockfileVersion === 'string' && data.lockfileVersion.trim())
+    ? String(data.lockfileVersion).trim()
+    : '';
+  const lockfileHash = typeof data.lockfileHash === 'string' && data.lockfileHash.trim()
+    ? data.lockfileHash.trim()
+    : '';
+  const overallCheckedAt = typeof data.checkedAt === 'string' && data.checkedAt.trim()
+    ? data.checkedAt.trim()
+    : '';
+
+  if (lockfileVersion || lockfileHash || overallCheckedAt) {
+    const dl = createEl('dl', 'student-vuln-meta-dl');
+    dl.style.margin = '0';
+    dl.style.display = 'grid';
+    dl.style.gridTemplateColumns = 'auto 1fr';
+    dl.style.gap = '4px 12px';
+    if (lockfileVersion) createDecisionRow(dl, 'lockfileVersion', lockfileVersion);
+    if (lockfileHash) createDecisionRow(dl, 'lockfileHash', lockfileHash);
+    if (overallCheckedAt) createDecisionRow(dl, 'checkedAt', overallCheckedAt);
+    root.appendChild(dl);
+  }
+
+  const packages = Array.isArray(data.packages) ? data.packages : [];
+  if (packages.length === 0) {
+    const emptyMsg = (dataStatus === 'not_configured' || dataStatus === 'not_checked' || dataStatus === 'unverifiable')
+      ? '조회 설정 미완료·미조회·확인 불가 상태이므로 표시할 패키지 목록이 없습니다. 이는 ‘취약점 없음’이 아닙니다.'
+      : '표시할 조회 대상 패키지가 없습니다.';
+    const emptyP = createEl('p', 'student-vuln-empty', emptyMsg);
+    emptyP.setAttribute('role', 'status');
+    emptyP.style.margin = '0';
+    root.appendChild(emptyP);
+    return root;
+  }
+
+  const tableWrap = createEl('div', 'student-vuln-table-wrap');
+  tableWrap.style.overflowX = 'auto';
+
+  const table = createEl('table', 'student-vuln-table');
+  table.style.width = '100%';
+  table.style.borderCollapse = 'collapse';
+  table.style.fontSize = '0.9em';
+
+  const caption = createEl('caption', 'student-vuln-caption', 'package-lock.json 기준 설치 패키지 및 OSV 취약점 조회 목록');
+  caption.style.textAlign = 'left';
+  caption.style.fontWeight = '600';
+  caption.style.marginBottom = '6px';
+  table.appendChild(caption);
+
+  const thead = createEl('thead', 'student-vuln-thead');
+  const headRow = createEl('tr', 'student-vuln-head-row');
+  for (const colLabel of ['패키지(name)', '정확한 설치 버전(version)', '상태(status)', '알려진 취약점(id · modified)', '출처(source)', '조회 시각(checkedAt)']) {
+    const th = createEl('th', 'student-vuln-th', colLabel);
+    th.setAttribute('scope', 'col');
+    th.style.textAlign = 'left';
+    th.style.padding = '6px 8px';
+    th.style.borderBottom = '1px solid #98a2b3';
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = createEl('tbody', 'student-vuln-tbody');
+  for (const pkg of packages) {
+    const safePkg = pkg && typeof pkg === 'object' ? pkg : {};
+    const pkgName = typeof safePkg.name === 'string' && safePkg.name.trim() ? safePkg.name.trim() : '';
+    const rawVersion = typeof safePkg.version === 'string' && safePkg.version.trim() ? safePkg.version.trim() : '';
+    const isExactVersion = Boolean(rawVersion && EXACT_PACKAGE_VERSION_RE.test(rawVersion));
+    const pkgStatus = typeof safePkg.status === 'string' && safePkg.status.trim() ? safePkg.status.trim() : 'unknown';
+    const vulns = Array.isArray(safePkg.vulnerabilities) ? safePkg.vulnerabilities : [];
+    const sourceText = typeof safePkg.source === 'string' && safePkg.source.trim() ? safePkg.source.trim() : '미전달';
+    const pkgCheckedAt = typeof safePkg.checkedAt === 'string' && safePkg.checkedAt.trim() ? safePkg.checkedAt.trim() : '미전달';
+
+    const tr = createEl('tr', 'student-vuln-row');
+    if (pkgName) tr.setAttribute('data-student-package-name', pkgName);
+    if (isExactVersion) tr.setAttribute('data-student-package-version', rawVersion);
+
+    const makeTd = (cls, txt) => {
+      const td = createEl('td', cls, txt);
+      td.style.padding = '6px 8px';
+      td.style.borderBottom = '1px solid #eaecf0';
+      td.style.verticalAlign = 'top';
+      return td;
+    };
+
+    tr.appendChild(makeTd('student-vuln-name', pkgName || '확인 불가'));
+
+    const versionDisplay = isExactVersion
+      ? rawVersion
+      : (rawVersion ? '확인 불가 (범위 표기 제외: 정확한 설치 버전 아님)' : '확인 불가');
+    tr.appendChild(makeTd('student-vuln-version', versionDisplay));
+
+    tr.appendChild(makeTd('student-vuln-pkg-status', getVulnPackageStatusLabel(pkgStatus, vulns.length)));
+
+    const vulnTd = makeTd('student-vuln-items', '');
+    if (vulns.length > 0) {
+      const ul = createEl('ul', 'student-vuln-id-list');
+      ul.style.margin = '0';
+      ul.style.paddingLeft = '16px';
+      ul.style.display = 'grid';
+      ul.style.gap = '2px';
+      for (const v of vulns) {
+        const safeV = v && typeof v === 'object' ? v : {};
+        const vId = typeof safeV.id === 'string' && safeV.id.trim() ? safeV.id.trim() : '확인 불가';
+        const vMod = typeof safeV.modified === 'string' && safeV.modified.trim() ? safeV.modified.trim() : '확인 불가';
+        ul.appendChild(createEl('li', 'student-vuln-id-item', `${vId} — modified: ${vMod}`));
+      }
+      vulnTd.appendChild(ul);
+    } else if (pkgStatus === 'none_found') {
+      vulnTd.textContent = '조회 범위에서 알려진 항목 없음';
+    } else if (pkgStatus === 'known_vulnerabilities') {
+      vulnTd.textContent = '세부 취약점 ID 확인 불가';
+    } else {
+      vulnTd.textContent = '조회 확인 불가(취약점 없음으로 단정하지 않음)';
+    }
+    tr.appendChild(vulnTd);
+
+    tr.appendChild(makeTd('student-vuln-source', sourceText));
+    tr.appendChild(makeTd('student-vuln-checked-at', pkgCheckedAt));
+    tbody.appendChild(tr);
+  }
+
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  root.appendChild(tableWrap);
+
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) {
@@ -2355,7 +2707,7 @@ export function createStudentView() {
     renderDecision(input) { return renderDecisionView(input); },
     renderEvents(input) { return renderEventsView(input); },
     renderStatus(input) { return renderStatusView(input); },
-    renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
+    renderVulnerabilities(input) { return renderVulnerabilitiesView(input); },
     renderAiConnection(input) { return renderAiConnectionView(input); },
     renderExplanation(input) { return renderExplanationView(input); },
     renderAction(input) { return renderActionView(input); },
