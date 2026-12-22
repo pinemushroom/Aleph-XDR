@@ -1832,23 +1832,21 @@ function renderExplanationView(input) {
   }
 
   const status = normalizeStatus(rawStatus);
-  const root = createEl('section', 'student-explanation-view');
-  root.setAttribute('data-student-component', 'explanation');
-  root.setAttribute('data-status', status);
-  root.setAttribute('aria-label', 'AI 사건 설명');
-  root.style.padding = '12px';
-  root.style.border = '1px solid #d0d5dd';
-  root.style.borderRadius = '8px';
-  root.style.display = 'grid';
-  root.style.gap = '8px';
-
-  if (status === 'idle') {
-    root.appendChild(createEl('p', 'student-explanation-idle', `사건 ID: ${eventId} — 선택한 기록의 AI 설명을 요청하기 전입니다.`));
-    return root;
-  }
-
-  if (status === 'loading') {
-    root.appendChild(createEl('p', 'student-explanation-loading', `설명 요청 중입니다. (사건 ID: ${eventId})`));
+  if (status === 'idle' || status === 'loading') {
+    const root = createEl('section', 'student-explanation-view');
+    root.setAttribute('data-student-component', 'explanation');
+    root.setAttribute('data-status', status);
+    root.setAttribute('aria-label', 'AI 사건 설명');
+    root.style.padding = '12px';
+    root.style.border = '1px solid #d0d5dd';
+    root.style.borderRadius = '8px';
+    root.appendChild(createEl(
+      'p',
+      status === 'idle' ? 'student-explanation-idle' : 'student-explanation-loading',
+      status === 'idle'
+        ? `사건 ID: ${eventId} — 선택한 기록의 AI 설명을 요청하기 전입니다.`
+        : `설명 요청 중입니다. (사건 ID: ${eventId})`,
+    ));
     return root;
   }
 
@@ -1874,14 +1872,37 @@ function renderExplanationView(input) {
     }
   }
 
+  if (evidenceMap.size === 0) {
+    return renderExplanationErrorBox(
+      'INSUFFICIENT_EVIDENCE',
+      '선택한 기록에 대조할 근거가 없어 설명을 성공으로 표시할 수 없습니다.',
+      '근거가 없는 설명에는 성공 표식을 붙이지 않습니다.',
+      true,
+    );
+  }
+
   const evidenceIds = Array.isArray(data.evidenceIds) ? data.evidenceIds : [];
+  if (evidenceIds.length === 0) {
+    return renderExplanationErrorBox(
+      'INSUFFICIENT_EVIDENCE',
+      '인용된 근거 ID가 없어 설명을 성공으로 표시할 수 없습니다.',
+      '근거가 하나도 없는 설명은 성공처럼 보여 주지 않습니다.',
+      true,
+    );
+  }
+
   const missingIds = [];
+  const duplicateIds = [];
+  const seenIds = new Set();
   const matchedEvidence = [];
   for (const rawId of evidenceIds) {
     const id = typeof rawId === 'string' ? rawId.trim() : '';
     if (!id || !evidenceMap.has(id)) {
       missingIds.push(id || '확인 불가');
+    } else if (seenIds.has(id)) {
+      duplicateIds.push(id);
     } else {
+      seenIds.add(id);
       matchedEvidence.push({ id, text: evidenceMap.get(id) });
     }
   }
@@ -1895,25 +1916,49 @@ function renderExplanationView(input) {
     );
   }
 
-  root.setAttribute('data-student-explanation-event', eventId);
+  if (duplicateIds.length > 0) {
+    return renderExplanationErrorBox(
+      'DUPLICATE_EVIDENCE',
+      `중복된 근거 ID가 포함되어 설명을 표시할 수 없습니다: ${duplicateIds.join(', ')}`,
+      '계약에 맞지 않는 설명에는 성공 표식을 붙이지 않습니다.',
+      true,
+    );
+  }
 
-  root.appendChild(createEl('h4', 'student-explanation-title', 'AI 설명(참고용)'));
-  root.appendChild(createEl('p', 'student-explanation-event-id', `사건 ID: ${eventId}`));
-  root.appendChild(createEl('p', 'student-explanation-summary', typeof data.summary === 'string' ? data.summary : '요약 없음'));
-  root.appendChild(createEl('p', 'student-explanation-checked-at', `확인 시각: ${checkedAt}`));
+  if (matchedEvidence.length === 0) {
+    return renderExplanationErrorBox(
+      'INSUFFICIENT_EVIDENCE',
+      '일치하는 근거가 없어 설명을 성공으로 표시할 수 없습니다.',
+      '근거가 없는 설명에는 성공 표식을 붙이지 않습니다.',
+      true,
+    );
+  }
+
+  // 성공 경로: 근거 검증을 모두 통과한 경우에만 event.id로 필수 속성 부여
+  const okRoot = createEl('section', 'student-explanation-view');
+  okRoot.setAttribute('data-student-component', 'explanation');
+  okRoot.setAttribute('data-status', 'ok');
+  okRoot.setAttribute('data-student-explanation-event', eventId);
+  okRoot.setAttribute('aria-label', 'AI 사건 설명');
+  okRoot.style.padding = '12px';
+  okRoot.style.border = '1px solid #d0d5dd';
+  okRoot.style.borderRadius = '8px';
+  okRoot.style.display = 'grid';
+  okRoot.style.gap = '8px';
+
+  okRoot.appendChild(createEl('h4', 'student-explanation-title', 'AI 설명(참고용)'));
+  okRoot.appendChild(createEl('p', 'student-explanation-event-id', `사건 ID: ${eventId}`));
+  okRoot.appendChild(createEl('p', 'student-explanation-summary', typeof data.summary === 'string' ? data.summary : '요약 없음'));
+  okRoot.appendChild(createEl('p', 'student-explanation-checked-at', `확인 시각: ${checkedAt}`));
 
   const evSec = createEl('section', 'student-explanation-evidence');
   evSec.appendChild(createEl('h5', 'student-explanation-sub', '인용한 근거'));
-  if (matchedEvidence.length === 0) {
-    evSec.appendChild(createEl('p', 'student-explanation-empty', '인용한 근거가 없습니다.'));
-  } else {
-    const ul = createEl('ul', 'student-explanation-evidence-list');
-    for (const item of matchedEvidence) {
-      ul.appendChild(createEl('li', 'student-explanation-evidence-item', `${item.id} — ${item.text}`));
-    }
-    evSec.appendChild(ul);
+  const evUl = createEl('ul', 'student-explanation-evidence-list');
+  for (const item of matchedEvidence) {
+    evUl.appendChild(createEl('li', 'student-explanation-evidence-item', `${item.id} — ${item.text}`));
   }
-  root.appendChild(evSec);
+  evSec.appendChild(evUl);
+  okRoot.appendChild(evSec);
 
   const ruleSec = createEl('section', 'student-explanation-rules');
   ruleSec.appendChild(createEl('h5', 'student-explanation-sub', '규칙'));
@@ -1921,15 +1966,15 @@ function renderExplanationView(input) {
   if (rules.length === 0) {
     ruleSec.appendChild(createEl('p', 'student-explanation-empty', '표시할 규칙이 없습니다.'));
   } else {
-    const ul = createEl('ul', 'student-explanation-rules-list');
+    const ruleUl = createEl('ul', 'student-explanation-rules-list');
     for (const r of rules) {
       const rId = typeof r?.id === 'string' ? r.id : '확인 불가';
       const rText = typeof r?.text === 'string' ? r.text : '';
-      ul.appendChild(createEl('li', 'student-explanation-rule-item', `${rId} — ${rText}`));
+      ruleUl.appendChild(createEl('li', 'student-explanation-rule-item', `${rId} — ${rText}`));
     }
-    ruleSec.appendChild(ul);
+    ruleSec.appendChild(ruleUl);
   }
-  root.appendChild(ruleSec);
+  okRoot.appendChild(ruleSec);
 
   const stateSec = createEl('section', 'student-explanation-state');
   stateSec.appendChild(createEl('h5', 'student-explanation-sub', '확인 불가 상태'));
@@ -1937,13 +1982,13 @@ function renderExplanationView(input) {
   if (unknowns.length === 0) {
     stateSec.appendChild(createEl('p', 'student-explanation-unknown-none', '없음'));
   } else {
-    const ul = createEl('ul', 'student-explanation-unknown-list');
+    const unkUl = createEl('ul', 'student-explanation-unknown-list');
     for (const u of unknowns) {
-      ul.appendChild(createEl('li', 'student-explanation-unknown-item', u));
+      unkUl.appendChild(createEl('li', 'student-explanation-unknown-item', u));
     }
-    stateSec.appendChild(ul);
+    stateSec.appendChild(unkUl);
   }
-  root.appendChild(stateSec);
+  okRoot.appendChild(stateSec);
 
   const propSec = createEl('section', 'student-explanation-proposals');
   propSec.appendChild(createEl('h5', 'student-explanation-sub', '제안(참고용 · 미실행)'));
@@ -1956,17 +2001,17 @@ function renderExplanationView(input) {
       : 'AI가 제안한 조치가 없습니다.';
     propSec.appendChild(createEl('p', 'student-explanation-proposals-empty', reasonText));
   } else {
-    const ul = createEl('ul', 'student-explanation-proposals-list');
+    const propUl = createEl('ul', 'student-explanation-proposals-list');
     for (const p of proposals) {
       const act = typeof p?.action === 'string' ? p.action : '확인 불가';
       const reason = typeof p?.reason === 'string' ? p.reason : '';
-      ul.appendChild(createEl('li', 'student-explanation-proposal-item', `${act} — ${reason} (사람 확인이 필요하며 실행되지 않았습니다)`));
+      propUl.appendChild(createEl('li', 'student-explanation-proposal-item', `${act} — ${reason} (사람 확인이 필요하며 실행되지 않았습니다)`));
     }
-    propSec.appendChild(ul);
+    propSec.appendChild(propUl);
   }
-  root.appendChild(propSec);
+  okRoot.appendChild(propSec);
 
-  return root;
+  return okRoot;
 }
 export function createStudentView() {
   return {
